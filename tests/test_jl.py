@@ -349,7 +349,12 @@ class TestScheduling(Base):
 class TestRoundStart(Base):
     def start(self, *a, now=None):
         out = self.jl("round", "start", *a, now=now).stdout
-        keys = [line.split("] ")[1].split()[0] for line in out.splitlines() if line.startswith("[")]
+        keys = []
+        for line in out.splitlines():  # 題目清單（縮排）與題卡都以 [seq] 開頭
+            if line.strip().startswith("[") and "] " in line:
+                k = line.split("] ")[1].split()[0]
+                if k not in keys:
+                    keys.append(k)
         return keys, out
 
     def test_plans_whole_round_unique_units_and_stage(self):
@@ -361,8 +366,23 @@ class TestRoundStart(Base):
         self.assertFalse({"c_choice", "c_cloze"} <= set(keys))  # 同一 unit 一輪只出一題
         self.assertIn("c_choice", keys)                          # 產出排在理解之後
         self.assertIn("答案", out)
-        self.assertIn("判分: 考點：結帳的請求", out)
+        self.assertEqual(out.count("  題幹: "), 2)  # 只印前 2 張題卡，其餘由 record 的 NEXT_CARDS 附上
+        seq = keys.index("a_free") + 1
+        self.assertIn("判分: 考點：結帳的請求", self.jl("round", "card", seq).stdout)
         self.assertEqual(self.sql("SELECT planned FROM rounds")[0][0], len(keys))
+
+    def test_record_attaches_next_two_cards(self):
+        keys, _ = self.start("-n", 4)
+        out = self.record([{"seq": 1, "answer": "x", "outcome": "correct"}]).stdout
+        self.assertIn("NEXT_CARDS", out)
+        cards = [l.split("] ")[1].split()[0] for l in out.splitlines() if l.startswith("[") and "unit=" in l]
+        self.assertEqual(cards, keys[1:3])
+        self.record([{"seq": 2, "answer": "x", "outcome": "correct"}])
+        out = self.record([{"seq": 3, "answer": "x", "outcome": "correct"}]).stdout
+        cards = [l for l in out.splitlines() if l.startswith("[") and "unit=" in l]
+        self.assertEqual(len(cards), 1)  # 只剩最後一題
+        out = self.record([{"seq": 4, "answer": "x", "outcome": "correct"}]).stdout
+        self.assertNotIn("NEXT_CARDS", out)
 
     def test_open_round_lists_pending_instead_of_replanning(self):
         keys, _ = self.start("-n", 3)
@@ -735,3 +755,67 @@ class TestUnitSplit(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAudit(Base):
+    def test_empty(self):
+        self.assertIn("AUDIT_EMPTY", self.jl("audit").stdout)
+
+    def test_three_kinds(self):
+        self.answer("a_free", "お会計お願いします", outcome="incorrect", tags=["particle"])     # 非文法 unit、只有考點外 tag
+        for d in ("2026-01-01T10:00", "2026-01-02T10:00"):
+            self.answer("c_choice", "x", outcome="incorrect", now=d)                            # u_c 的 gist 有兩種用法
+        for d in range(4):
+            self.answer("e_long", "おおきい", now=f"2026-01-0{d + 3}T10:00")                     # 同一題 4 次、u_e 只有一題
+        out = self.jl("audit").stdout
+        self.assertIn("REGRADE?", out)
+        self.assertIn("a_free", out)
+        self.assertIn("SPLIT?", out)
+        self.assertIn("u_c", out)
+        self.assertIn("VARIANT?", out)
+        self.assertIn("e_long", out)
+        aid = self.sql("SELECT id FROM attempts ORDER BY id LIMIT 1")[0][0]
+        self.jl("report", "--attempt", aid, "--note", "audit: 維持")
+        self.assertNotIn("REGRADE?", self.jl("audit").stdout)
+
+
+class TestDifficulty(Base):
+    def test_pretest_failures_do_not_pin_difficulty(self):
+        """先測後教：第一次答對前的失敗不決定難度；之後答對會把難度拉回、間隔逐次拉長。"""
+        self.answer("e_long", "x", outcome="incorrect", now="2026-01-01T10:00")
+        self.answer("e_long", "x", outcome="incorrect", now="2026-01-02T10:00")
+        self.assertAlmostEqual(self.state("u_e")["difficulty"], 5.0)
+        stab = []
+        for d in ("2026-01-03T10:00", "2026-01-06T10:00", "2026-01-14T10:00"):
+            self.answer("e_long", "おおきい", now=d)
+            stab.append(self.state("u_e")["stability_days"])
+        self.assertLessEqual(self.state("u_e")["difficulty"], 5.0)
+        self.assertTrue(stab[0] < stab[1] < stab[2], stab)
+
+    def test_choice_correct_does_not_raise_difficulty(self):
+        self.answer("c_choice", "x", outcome="correct", now="2026-01-01T10:00")
+        d1 = self.state("u_c")["difficulty"]
+        self.answer("c_choice", "x", outcome="correct", now="2026-01-05T10:00")
+        self.assertLessEqual(self.state("u_c")["difficulty"], d1)
+
+    def test_failure_after_success_still_shortens(self):
+        self.answer("e_long", "おおきい", now="2026-01-01T10:00")
+        self.answer("e_long", "おおきい", now="2026-01-03T10:00")
+        s = self.state("u_e")["stability_days"]
+        self.answer("e_long", "x", outcome="incorrect", now="2026-01-08T10:00")
+        st = self.state("u_e")
+        self.assertLess(st["stability_days"], s)
+        self.assertEqual(st["lapses"], 1)
+
+
+class TestGuardRounds(unittest.TestCase):
+    def run_guard(self, path):
+        inp = json.dumps({"tool_name": "Write", "tool_input": {"file_path": str(path)}})
+        return subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "tools" / "guard_rounds.py")], input=inp,
+                              capture_output=True, text=True, encoding="utf-8",
+                              env=dict(os.environ, CLAUDE_PROJECT_DIR=str(ROOT))).returncode
+
+    def test_only_data_rounds_allowed(self):
+        self.assertEqual(self.run_guard(ROOT / "data" / "rounds" / "x.json"), 0)
+        self.assertEqual(self.run_guard(ROOT / "rules" / "content-policy.md"), 2)
+        self.assertEqual(self.run_guard(ROOT / "data" / "learning.db"), 2)

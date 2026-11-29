@@ -26,6 +26,7 @@
    - `unit_state`：unit×skill 的排程（穩定度、到期、成功學習日、tier、`last_fail_day`）。同一學習日答錯後的答對只算弱證據，不加成功日。
    - `unit_stats`：unit×skill 的計數（答對/錯/跳過、猜、不確定、無證據、事後自述、slip／probe／unreadable、最常選的誘答 unit）。
    - 排程：答錯且 `miss` 為 slip/probe＝輕度失誤（穩定度小降、不計 lapse）；`unreadable`＝無證據。
+   - 難度：先測後教下，第一次答對前的失敗不決定難度（從 `meta.d_init` 起算）；每次更新往 `d_init` 拉回 `d_mean_reversion` 的比例；選擇題答對不讓難度上升。
    - unit 要所有 skill 都 consolidated 才算 consolidated（`v_unit_status`）。
 
 具名 view（`jl.py schema` 有欄位與說明）：`v_attempt_effective`、`v_unit_status`、`v_schedule`、`v_item_progress`、

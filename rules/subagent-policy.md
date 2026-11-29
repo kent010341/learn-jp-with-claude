@@ -1,6 +1,7 @@
 # Subagent 分工
 
 目的：主對話只保留「出題—作答—回饋」，其餘一次性工作交給 subagent，避免 context 堆疊。
+所有 subagent 都不得修改版控檔；generator／reviewer 只能寫 `data/rounds/`（frontmatter 的 hook 會擋下其他路徑）。
 原則：**需要即時互動 → 主對話；一次性、批量、需獨立視角 → subagent。**
 
 | 工作 | 負責者 | 備註 |
@@ -25,8 +26,9 @@
   id 不見了（例如 compact 後）就直接開新的 generator，不必跟使用者說明。不跨 session 續用、不把 id 存檔（舊 generator 記得的是舊題庫）。
 - 每輪的 `round_id` 不能重複使用（`import` 會拒絕並提示下一個編號，例如 `stage1_r5`）。
 - **`data/rounds/` 是暫存區**：generator 的題目檔與 reviewer 的 `.review.txt` 只在流程中存在。
-  審題通過並匯入（或複製進 `curriculum/seed/` 並確認已匯入）後，**主對話立刻刪除該輪所有檔案**，不留歷史。
-  審題紀錄中值得長期保留的通用教訓，先補進 `rules/content-policy.md` 再刪；其餘不留。
+  審題通過並匯入後，**主對話立刻刪除該輪所有檔案**，不留歷史。
+  審題紀錄中值得長期保留的通用教訓（例如該加的出題規則），**不要自己改規則檔**：寫進本輪 checkpoint summary，以 `DEV:` 開頭，
+  留給開發 session 判斷（見 CLAUDE.md「預設不得修改任何檔案」）。其餘不留。
   題目來源由 `items.source` 追溯，退役原因在 `items.retired`，修題歷程在 `item_edits`，不需要保留檔案。
 - 匯入後發現題目小錯（判分準則不清楚、explain 不精確、題幹洩題）用 `jl.py item edit` 修（`--judge`、`--prompt`、`--set-answers` 等），不重出。
 - subagent 定義在 `.claude/agents/`。

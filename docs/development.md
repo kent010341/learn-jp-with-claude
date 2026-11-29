@@ -1,4 +1,4 @@
-# 開發期規則（優化專案時看；測驗階段不必讀）
+# 開發情境的規則（使用者明確要開發或優化專案時才看；預設情境不必讀）
 
 本專案目前只有一位使用者，也就是開發者本人。以下規則在這個前提下成立；有第二位使用者時要重新檢討。
 
@@ -20,15 +20,30 @@
 - 測試全過、在副本上確認遷移結果之後，才不帶 `JL_DB` 執行，讓真實資料庫遷移；之後馬上核對 attempts、items 筆數和遷移前一致。
 - 這段期間要查真實資料（例如 review export），在改 `SCHEMA_VERSION` 之前查完，或者對副本查。
 
+## 修改檔案
+- 預設情境（包括練習、出題、審題）不得修改任何檔案，只能用 `jl.py`（見 CLAUDE.md）。只有使用者明確要開發或優化時，才進入開發情境、可以修改版控檔。
+- 練習 session 的規則建議會以 `DEV:` 開頭寫在 checkpoint summary；review 時先看最近的 checkpoint。
+
+## 設計決策要有理論依據
+- 所有概念性、設計面的修改（排程、出題規則、判分、流程），不論來自使用者的意見還是 AI 的修正建議，都要先對照理論或研究：
+  先查 `references/`；沒有的就查文獻，並依 `references/README.md` 的格式追加。
+- 不直接採納意見，也不直接否定：依據支持就採用，依據不支持就說明理由並提出替代方案，有爭議時寫出限制。延續「嚴禁完全採納」。
+- 不在此限：錯字、程式 bug、測試或驗證失敗的修正等非設計面的修改。
+
+## Review export
+- 先找出使用者的開發註記 `<jl-dev>` … `</jl-dev>`，逐條處理；舊的寫法（「以下備註…dev 才能看」）也照樣當成註記。
+- 對照練習 session 的完整紀錄（`~/.claude/projects/<專案>/<session>.jsonl`）看工具順序與輸出，不要只看匯出的畫面文字。
+
 ## 改寫歷史作答
 - `unit split` 會改 `attempts.unit`：一個 unit 混了兩種用法時，舊作答跟著題目搬到新 unit，讓排程反映實際學到的用法。
-  這是開發期才允許的破壞性操作，修改記在 `item_edits`。
+  這是開發期（單一使用者）才允許的破壞性操作，修改記在 `item_edits`。平常由練習 session 在一輪結束時依 `jl.py audit` 的 `SPLIT?` 執行，開發 session 不手動拆。
 
 ## 假練習 e2e
-- `python -X utf8 tools/e2e_practice.py [--n 5] [--keep]`：用 headless 的 `claude -p`（Sonnet、`--permission-mode auto`）在資料庫副本上跑一輪短練習，
+- `python -X utf8 tools/e2e_practice.py [--n 8] [--keep]`：用 headless 的 `claude -p`（Sonnet、`--permission-mode auto`）在資料庫副本上跑一輪短練習，
   腳本扮演學習者（奇數題答對、偶數題答錯），檢查每題回覆：回饋與下一題在 `record` 之前、之後只回「（已記錄）」、attempts 剛好多一筆、最後 checkpoint 關閉本輪。
-- 什麼時候跑：改了 `rules/quiz-protocol.md` 的出題流程，或 `record`／`round start` 的輸出之後。會花 API 費用（5 題約 6 次呼叫），不放進 unittest。
+- 什麼時候跑：改了 `rules/quiz-protocol.md` 的出題流程，或 `record`／`round start` 的輸出之後。會花 API 費用（8 題約 9 次呼叫），不放進 unittest。
 - 需要 CLI 已登入（認證失敗會直接停下並說明）；真實資料庫不會被動到，跑完會核對 attempts 筆數。
+- 學習者會在某一題附一段 `<jl-dev>` 註記，檢查回覆沒有提到它。
 - 涵蓋不到：桌面 app 的 ccd_turn 工具（`update_plan`／`wrap_up`）、回覆還沒結束就送出下一則（搶答）。這兩項只能在 app 裡實際練習時看。
 
 ## 其他

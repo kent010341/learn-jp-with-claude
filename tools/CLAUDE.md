@@ -7,9 +7,9 @@ Windows 上若輸出亂碼，加 `-X utf8`：`python -X utf8 tools/jl.py ...`。
 | 指令 | 用途 |
 |---|---|
 | `resume [--hook] [--source startup\|resume\|clear\|compact]` | 顯示階段、checkpoint、到期、弱點、混淆、題庫缺口。由 SessionStart hook 自動執行；compact／resume 沿用同一 session，其餘開新 session |
-| `round start [-n N] [--new-round]` | 一次排好整輪（到期的 unit、未作答過的新題至少 `new_item_ratio`、再補最易忘的；每個 unit 一輪一題；交錯類型與題型），輸出每題的資料卡（含答案、判分準則、probe，**只給 AI 看**）。本輪還沒記錄完時回 `ROUND_OPEN` 並列出剩下的題；全部記錄完回 `ROUND_COMPLETE`；上一輪已 checkpoint 結束時回 `ROUND_CLOSED`，使用者明確說開始／繼續才加 `--new-round` |
-| `round status` / `round add <item_key>` | 本輪進度／把指定題目加到本輪最後（使用者要求重考） |
-| `record [--file f]` | 從 stdin 讀 JSON（一題或多題）寫入作答，見下方格式。下一題是最後一題時多印 `LAST_QUESTION`（那題的回覆先 record、checkpoint，最後才寫回饋＋報告）；全部記錄完印 `ROUND_COMPLETE` 與本輪答對數。本輪還沒結束時最後一行是 `END_OF_REPLY`：結果回來只回一行「（已記錄）」就結束（不重印題目），也不呼叫 app 的 `wrap_up`／`update_plan`。`outcome` 由 AI 判斷；選擇題與讀音題另跑程式稽核，不一致時印 `AUDIT`；選到另一個 unit 的誘答項時印 `CONFUSION_CANDIDATE`。整批先驗證再寫入；同一題只能記一次 |
+| `round start [-n N] [--new-round]` | 一次排好整輪（到期的 unit、未作答過的新題至少 `new_item_ratio`、再補最易忘的；每個 unit 一輪一題；交錯類型與題型），輸出本輪題目清單與前 2 張資料卡（含答案、判分準則、probe，**只給 AI 看**；整輪一次印出會超過工具輸出上限而被截斷）。本輪還沒記錄完時回 `ROUND_OPEN`，列出剩下的題與接下來 2 張；全部記錄完回 `ROUND_COMPLETE`；上一輪已 checkpoint 結束時回 `ROUND_CLOSED`，使用者明確說開始／繼續才加 `--new-round` |
+| `round status` / `round add <item_key>` / `round card <seq>` | 本輪進度／把指定題目加到本輪最後（使用者要求重考）／查某一題的題卡（平常不需要：題卡由 `record` 的 `NEXT_CARDS` 附上） |
+| `record [--file f]` | 從 stdin 讀 JSON（一題或多題）寫入作答，見下方格式。每次附上 `NEXT_CARDS`（接下來 2 張題卡）。下一題是最後一題時多印 `LAST_QUESTION`（那題的回覆先 record、checkpoint，最後才寫回饋＋報告）；全部記錄完印 `ROUND_COMPLETE` 與本輪答對數。本輪還沒結束時最後一行是 `END_OF_REPLY`：結果回來只回一行「（已記錄）」就結束（不重印題目），也不呼叫 app 的 `wrap_up`／`update_plan`。`outcome` 由 AI 判斷；選擇題與讀音題另跑程式稽核，不一致時印 `AUDIT`；選到另一個 unit 的誘答項時印 `CONFUSION_CANDIDATE`。整批先驗證再寫入；同一題只能記一次 |
 | `report [--attempt id] [--confidence ..] [--basis ..] [--miss ..] [--outcome ..] [--note ..] [--phase after_feedback\|with_answer]` | 事後補記自述（預設最後一筆、after_feedback）。值寫 `none`＝撤回先前的值；`--outcome` 是改判（phase=correction）。另存一列，排程依最新值重算 |
 | `seen add --term "<詞>" --kind word\|grammar\|expression --attempt <id> [--where prompt\|choice\|answer] [--reading ..] [--zh ..] [--unit ..]` | 記錄**題目中看到但不認識**（prompt／choice）或**作答時想用但不會**（answer，例如 placeholder）的元素（答不出考點本身不記）；同 term 再加會累計 |
 
@@ -38,6 +38,7 @@ Windows 上若輸出亂碼，加 `-X utf8`：`python -X utf8 tools/jl.py ...`。
 | `seen link <id\|term> <unit>` | 把未知元素連到 unit（匯入時也可用 units 段的 `from_encounter`） |
 | `stage [n]` | 查看／設定階段（新題只從 stage <= n 抽） |
 | `rebuild` | 由 attempts＋自述重算全部 `unit_state`、`unit_stats` |
+| `audit` | 唯讀資料健檢：`REGRADE?`（答錯但只有考點以外的 tag）、`SPLIT?`（gist 兩種用法且答錯集中在一題）、`VARIANT?`（同一題出 4 次以上又沒有別題）。一輪結束、checkpoint 前由主對話處理，見 `../rules/quiz-protocol.md` |
 | `confusion add/taught/merge/drop` | `drop <id> --reason ..`：證據不成立時撤銷（保留紀錄）；之後同一組再 `add` 會恢復（`revived`）。附 `--attempt` 時次數依連結的作答計算，重複 add 不重複計。見 `../rules/quiz-protocol.md` 與 `../data/CLAUDE.md` |
 
 ## 題目 JSON 格式（seed 與 `data/rounds/*.json` 共用）

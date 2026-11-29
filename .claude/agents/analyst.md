@@ -23,4 +23,5 @@ tools: Read, Bash, Glob
    - `v_parked`：暫停的題目，其未知元素的 unit 已有進展者建議 unpark。
 5. 跨學習日證據（以凌晨 4:00 為日界）：哪些 unit×skill 已有延遲後仍能提取的證據（`distinct_success_days`、`max_successful_gap_days`），哪些只是同日短期答對。
 6. 提出下一輪規格（先看 `v_unseen_items`：未作答的題夠一輪就不建議出新題）：建議 stage、題數、題型配額（可建議新題型）、probe 題數、優先複習的 unit、需要新情境變體的 unit、要升格的未知元素、要避免的難度跳躍。
+不得修改任何檔案（規則、題庫、程式皆不改）；規則建議寫在回覆裡。
 7. 回覆 ≤ 15 行，包含「下一輪規格」一段，供主對話寫入 checkpoint 的 next_focus。不要放文獻引用或 URL。

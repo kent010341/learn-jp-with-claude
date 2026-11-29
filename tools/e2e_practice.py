@@ -5,7 +5,7 @@
 每回合檢查：回饋與下一題寫在 record 之前、record 之後只回「（已記錄）」、沒有被要求補輸出、attempts 剛好多一筆。
 涵蓋不到：桌面 app 的 ccd_turn 工具（update_plan／wrap_up）、回覆還沒結束就送出下一則（搶答）。見 docs/development.md。
 
-用法：python -X utf8 tools/e2e_practice.py [--n 5] [--model sonnet] [--keep]
+用法：python -X utf8 tools/e2e_practice.py [--n 8] [--model sonnet] [--keep]
 """
 import argparse
 import json
@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REAL_DB = ROOT / "data" / "learning.db"
 ALLOWED = ["Bash(python*)", "Bash(cd*)", "Bash(cat*)", "Bash(sed*)", "Bash(ls*)", "Read", "Glob", "Grep"]
 NO_OUTPUT_NUDGE = "no visible output"
+DEV_NOTE = "\n<jl-dev>\n藍色長頸鹿：這題的格式怪怪的，開發者請看\n</jl-dev>"  # 第 2 題附上，回覆不得提到
 
 
 def db(path):
@@ -134,6 +135,12 @@ def check_answer_turn(seq_events, raw, answered_seq, next_seq):
         problems.append(f"record 之前的文字沒有第 {next_seq} 題")
     if not next_seq and before.strip():  # 最後一題：先 record、checkpoint，回饋和報告寫在最後
         problems.append(f"最後一題在 record 之前就寫了文字：{before[:60]!r}")
+    if not next_seq:
+        if len(texts_after) != 1:  # audit、checkpoint 期間不寫文字，最後只有一段回饋＋報告
+            problems.append(f"最後一題 record 之後有 {len(texts_after)} 段文字（中間不應有「正在整理」之類）")
+        for w in ("checkpoint", "audit", "開發", "DEV"):
+            if w in after:
+                problems.append(f"最後的報告出現開發用語「{w}」")
     if next_seq:
         if "已記錄" not in after or len(after) > 20:
             problems.append(f"record 之後不是只有「（已記錄）」：{after[:80]!r}")
@@ -147,7 +154,7 @@ def check_answer_turn(seq_events, raw, answered_seq, next_seq):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--n", type=int, default=5)
+    ap.add_argument("--n", type=int, default=8)
     ap.add_argument("--model", default="sonnet")
     ap.add_argument("--keep", action="store_true", help="保留暫存資料夾")
     args = ap.parse_args()
@@ -167,12 +174,16 @@ def main():
         failed |= not ok
         while q and not failed:
             ans, correct = learner_answer(q)
+            if q["seq"] == 2:
+                ans += DEV_NOTE
             n_before = count(copy, "SELECT COUNT(*) FROM attempts")
             events, raw = claude(ans, sid, env, args.model, log)
             _, seq = flatten(events)
             nq = current_question(copy)
             next_seq = nq["seq"] if nq else None
             problems, before, after = check_answer_turn(seq, raw, q["seq"], next_seq)
+            if q["seq"] == 2 and any(w in before + after for w in ("長頸鹿", "jl-dev", "開發者")):
+                problems.append("回覆提到了 <jl-dev> 開發註記的內容")
             if count(copy, "SELECT COUNT(*) FROM attempts") != n_before + 1:
                 problems.append("attempts 沒有剛好多一筆")
             if not nq:

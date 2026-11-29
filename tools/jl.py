@@ -39,6 +39,8 @@ DEFAULT_META = {
     "day_start_hour": "4",         # 學習日的日界（此時刻前算前一天：中間要經過睡眠才算隔天）
     "round_max": "20",             # 一輪題數上限（round start 一次排好整輪）
     "new_item_ratio": "0.35",      # 題庫有未作答過的題時，每輪至少這個比例是新題
+    "d_init": "5",                 # 難度的中間值：先測後教下，第一次答對前的失敗不決定難度，從這裡起算
+    "d_mean_reversion": "0.1",     # 每次更新把難度往 d_init 拉回的比例（FSRS 的 mean reversion）
 }
 
 # 排程模型常數：FSRS 風格的簡化版，初始值未經個人資料擬合
@@ -881,7 +883,8 @@ def apply_attempt(st, ev, ts, cfg):
             st.update(stability_days=_S0[2], difficulty=7.0)
         else:
             st["stability_days"] = max(0.3, st["stability_days"] * 0.85)
-            st["difficulty"] = clamp(st["difficulty"] + 0.2, 1, 10)
+            if st["reps_success"] > 0:
+                st["difficulty"] = clamp(st["difficulty"] + 0.2, 1, 10)
         S = st["stability_days"]
         st["last_ts"] = ts
         st["due_ts"] = ts + max(min(1.0, interval_days(S, float(cfg["target_retention"]))),
@@ -893,22 +896,28 @@ def apply_attempt(st, ev, ts, cfg):
     q = 3 if weak else ev
     elapsed = (ts - st["last_ts"]) / 86400 if st["last_ts"] is not None else 0
     retention = float(cfg["target_retention"])
+    d_init = float(cfg["d_init"])
+    rev = float(cfg["d_mean_reversion"])
     if st["last_ts"] is None:
         st["stability_days"] = _S0[2 if weak else q]
-        st["difficulty"] = clamp(9 - 1.5 * q, 1, 10)
+        # 第一次就答對＝本來就會，依答對程度給較低難度；先測後教下第一次答錯是預期中的，不代表難，從中間值起算
+        st["difficulty"] = clamp(9 - 1.5 * q, 1, 10) if q >= QUALITY_PASS and not weak else d_init
     else:
         S, D = st["stability_days"], st["difficulty"]
         R = retr(elapsed, S)
         if q >= QUALITY_PASS:
             g = math.exp(0.9) * (11 - D) * S ** -0.15 * (math.exp(1.0 - R) - 1)
+            # 選擇題（q=3）是辨認，比回想弱：只少長一點穩定度，不讓難度上升
             S = min(S * (1 + g * {3: 0.8, 4: 1.0, 5: 1.3}[q] * (0.4 if weak else 1.0)), 1825)
-            D = clamp(D + {3: 0.2, 4: -0.1, 5: -0.3}[q], 1, 10)
+            D = D if weak else D + {3: -0.1, 4: -0.1, 5: -0.3}[q]
         else:
             S = max(0.3, S * (0.2 + 0.05 * q))   # 下調但不歸零
-            D = clamp(D + 0.8, 1, 10)
-            if st["reps_success"] > 0:
+            if st["reps_success"] > 0:          # 第一次答對前的失敗不加難度（pretest 的失敗是預期中的）
+                D = D + 0.8
                 st["lapses"] += 1
-        st["stability_days"], st["difficulty"] = S, D
+        if st["reps_success"] > 0 or q >= QUALITY_PASS:
+            D = rev * d_init + (1 - rev) * D     # mean reversion：難度不會永遠卡在上限
+        st["stability_days"], st["difficulty"] = S, clamp(D, 1, 10)
     if q >= QUALITY_PASS and not weak:  # 弱證據不計入鞏固所需的成功日
         st["reps_success"] += 1
         d = learn_day(ts, cfg["day_start_hour"])
@@ -1145,14 +1154,29 @@ def _present(con, item, sid, rid, seq, ts):
                 (item["id"], ts, sid, json.dumps(shown, ensure_ascii=False) if shown else None, rid, seq))
 
 
-def print_cards(con, rid, pending_only=True):
+CARDS_AHEAD = 2   # 一次給幾張題卡：下一題（要判斷）＋下下題（要出）。整輪一次印出會超過工具輸出上限而被截斷
+
+
+def print_plan(con, rid):
+    """本輪還沒記錄的題目清單（不含答案），讓 AI 知道整輪的樣子。"""
+    rows = con.execute("""SELECT p.seq, i.key, i.unit, i.task FROM presentations p JOIN items i ON i.id=p.item_id
+                          WHERE p.round_id=? AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.presentation_id=p.id)
+                          ORDER BY p.seq""", (rid,)).fetchall()
+    print("本輪題目清單（題卡每次只給接下來 2 張，之後由 record 附上）：")
+    for r in rows:
+        print(f"  [{r['seq']}] {r['key']}  {r['unit']}  {r['task']}")
+
+
+def print_cards(con, rid, pending_only=True, limit=None, seq=None):
     q = """SELECT p.seq, p.shown_choices, i.*, u.kind AS unit_kind, u.gist, t.skill, s.tier,
              NOT EXISTS(SELECT 1 FROM attempts x WHERE x.item_id=i.id AND x.presentation_id!=p.id) AS is_new
            FROM presentations p JOIN items i ON i.id=p.item_id JOIN units u ON u.unit=i.unit
            JOIN task_types t ON t.task=i.task LEFT JOIN unit_state s ON s.unit=i.unit AND s.skill=t.skill
            WHERE p.round_id=?""" + (" AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.presentation_id=p.id)"
-                                    if pending_only else "") + " ORDER BY p.seq"
-    for r in con.execute(q, (rid,)):
+                                    if pending_only else "") + (" AND p.seq=?" if seq else "") + " ORDER BY p.seq"
+    if limit:
+        q += f" LIMIT {int(limit)}"
+    for r in con.execute(q, (rid, seq) if seq else (rid,)):
         print(f"[{r['seq']}] {r['key']}  unit={r['unit']}({r['unit_kind']})  task={r['task']}({r['skill']})  "
               f"state={r['tier'] or 'new'}" + ("  新題" if r["is_new"] else ""))
         print(f"  題幹: {r['prompt']}")
@@ -1175,12 +1199,19 @@ def print_cards(con, rid, pending_only=True):
 
 
 ROUND_FLOW = ("流程：一次只出一題（只給題幹與選項）→ 依答案與判分準則判斷 → 回饋並出下一題 → "
-              "回覆的最後呼叫 `record` 寫入剛答完的那題，寫完不再加文字。")
+              "回覆的最後呼叫 `record` 寫入剛答完的那題，之後只回「（已記錄）」。"
+              "題卡從最近一次 `record` 輸出的 NEXT_CARDS 取，不必另外查；真的需要時用 `round card <seq>`。")
 
 
 def cmd_round(con, args):
     ts = now_ts()
     r = open_round(con)
+    if args.action == "card":
+        rid = r["id"] if r else con.execute("SELECT MAX(id) FROM rounds").fetchone()[0]
+        if not rid:
+            raise SystemExit("還沒有任何一輪")
+        print_cards(con, rid, pending_only=False, seq=args.seq)
+        return
     if args.action == "status":
         if r:
             print(f"round {r['id']}: 已記錄 {r['recorded']}/{r['planned']}" +
@@ -1203,14 +1234,15 @@ def cmd_round(con, args):
         con.execute("UPDATE rounds SET planned=planned+1 WHERE id=?", (r["id"],))
         con.commit()
         print(f"added seq {seq}")
-        print_cards(con, r["id"])
+        print_cards(con, r["id"], seq=seq)
         return
     # start
     if r:
         if r["next_seq"]:
             print(f"ROUND_OPEN: 第 {r['id']} 輪進行中，已記錄 {r['recorded']}/{r['planned']}，從 seq {r['next_seq']} 接續"
-                  "（已作答但沒寫入的題，能從對話還原就先 record 補寫）。剩下的題：")
-            print_cards(con, r["id"])
+                  "（已作答但沒寫入的題，能從對話還原就先 record 補寫）。")
+            print_plan(con, r["id"])
+            print_cards(con, r["id"], limit=CARDS_AHEAD)
             print(ROUND_FLOW)
         else:
             print(f"ROUND_COMPLETE: 第 {r['id']} 輪已全部記錄。做手動 checkpoint 結束本輪、回報，等使用者指示。")
@@ -1236,7 +1268,8 @@ def cmd_round(con, args):
     n_new = sum(1 for it in plan if it["id"] in fresh_ids)
     print(f"ROUND {rid} 開始：{len(plan)} 題（新題 {n_new}）。以下是給 AI 的題目資料，含答案、判分準則與 probe，"
           "不要讓使用者看到。")
-    print_cards(con, rid)
+    print_plan(con, rid)
+    print_cards(con, rid, limit=CARDS_AHEAD)
     total, _ = unseen_summary(con)
     print(f"本輪之後仍未作答過的題：{total - n_new}")
     print(ROUND_FLOW)
@@ -1359,14 +1392,16 @@ def cmd_record(con, args):
     r = open_round(con)
     if r["next_seq"]:
         print(f"本輪：已記錄 {r['recorded']}/{r['planned']}，下一題 seq {r['next_seq']}")
+        print("NEXT_CARDS（只給 AI 看）：")
+        print_cards(con, r["id"], limit=CARDS_AHEAD)
         if r["recorded"] == r["planned"] - 1:
             print(f"LAST_QUESTION：seq {r['next_seq']} 是本輪最後一題。使用者答完後，那則回覆先不寫文字："
-                  "record → checkpoint →（wrap_up）→ 最後才把這題的回饋和本輪報告一起寫出。")
+                  "record → audit 與處理 → checkpoint →（wrap_up）→ 最後才把這題的回饋和本輪報告一起寫出。")
         print("END_OF_REPLY：下一題已在上面的文字裡。只回一行「（已記錄）」就結束：不重印回饋或題目，不呼叫 wrap_up／update_plan。")
     else:
         n_ok = con.execute("SELECT COUNT(*) FROM v_attempt_effective WHERE round_id=? AND outcome='correct'",
                            (r["id"],)).fetchone()[0]
-        print(f"ROUND_COMPLETE: 本輪 {r['planned']} 題已全部記錄，答對 {n_ok}。做手動 checkpoint 結束本輪，"
+        print(f"ROUND_COMPLETE: 本輪 {r['planned']} 題已全部記錄，答對 {n_ok}。先 `jl.py audit` 並默默處理，再做手動 checkpoint 結束本輪（這段期間不寫任何文字），"
               "最後一題的回饋和本輪報告一起寫在最後，然後等使用者指示。")
 
 
@@ -1835,6 +1870,56 @@ def cmd_import(con, args):
     import_file(con, args.file)
 
 
+OUTSIDE_POINT_TAGS = ("particle", "word_order", "register", "omission")  # 對非文法 unit 而言多半是考點以外的錯
+
+
+def cmd_audit(con, args):
+    """唯讀的資料健檢（一輪結束、checkpoint 前由主對話執行，見 rules/quiz-protocol.md）。只列候選，判斷與修正由主對話做。"""
+    found = False
+    rows = con.execute(f"""
+        SELECT e.id, e.item_key, e.unit, e.tags, e.user_answer, e.note FROM v_attempt_effective e
+        JOIN units u ON u.unit=e.unit
+        WHERE e.outcome='incorrect' AND u.kind!='grammar' AND e.regraded=0
+          AND EXISTS(SELECT 1 FROM attempt_tags g WHERE g.attempt_id=e.id)
+          AND NOT EXISTS(SELECT 1 FROM attempt_tags g WHERE g.attempt_id=e.id
+                         AND g.tag NOT IN {_in(OUTSIDE_POINT_TAGS)})
+          AND NOT EXISTS(SELECT 1 FROM attempt_reports r WHERE r.attempt_id=e.id AND r.note LIKE 'audit:%')
+        ORDER BY e.id""").fetchall()
+    if rows:
+        found = True
+        print("REGRADE?（答錯但 tag 全是考點以外的錯：考點其實對了 → report --outcome correct；"
+              "確定是考點錯 → report --note \"audit: 維持\"）")
+        for r in rows:
+            print(f"  attempt {r['id']} {r['item_key']} [{r['unit']}] 答「{r['user_answer']}」 tags={r['tags']}"
+                  f"  note={r['note'] or '-'}")
+    rows = con.execute("""
+        SELECT e.unit, u.gist, COUNT(*) n_bad, COUNT(DISTINCT e.item_id) n_items, MIN(e.item_key) item_key
+        FROM v_attempt_effective e JOIN units u ON u.unit=e.unit
+        WHERE e.outcome='incorrect' AND (length(u.gist)-length(replace(u.gist,'→','')))>=2
+        GROUP BY e.unit HAVING n_bad>=2 AND n_items=1""").fetchall()
+    if rows:
+        found = True
+        print("SPLIT?（gist 寫了兩種用法，答錯都集中在同一題：錯的若都是其中一種用法 → unit split；"
+              "其實是一種用法 → unit set --gist 改寫成單一用法）")
+        for r in rows:
+            print(f"  {r['unit']}：{r['gist']}  答錯 {r['n_bad']} 次，都在 {r['item_key']}")
+            for a in con.execute("SELECT id, user_answer, outcome, tags, note FROM v_attempt_effective "
+                                 "WHERE unit=? ORDER BY id", (r["unit"],)):
+                print(f"    attempt {a['id']} {a['outcome']}「{a['user_answer']}」 tags={a['tags'] or '-'}"
+                      f"  note={a['note'] or '-'}")
+    rows = con.execute("""
+        SELECT e.item_key, e.unit, e.skill, COUNT(*) n FROM v_attempt_effective e
+        GROUP BY e.item_id HAVING n>=4 AND (SELECT COUNT(*) FROM items i JOIN task_types t ON t.task=i.task
+            WHERE i.unit=e.unit AND t.skill=e.skill AND i.retired IS NULL)=1""").fetchall()
+    if rows:
+        found = True
+        print("VARIANT?（同一題已出 4 次以上，該 unit×skill 只有這一題 → 寫進 next_focus 請 generator 出新情境變體）")
+        for r in rows:
+            print(f"  {r['item_key']} [{r['unit']}/{r['skill']}] 已出 {r['n']} 次")
+    if not found:
+        print("AUDIT_EMPTY")
+
+
 def cmd_rebuild(con, args):
     n = rebuild_all(con)
     con.commit()
@@ -1990,6 +2075,7 @@ def build_parser():
     p.add_argument("--hook", action="store_true", help="由 SessionStart hook 呼叫（從 stdin 讀 source）")
     p.add_argument("--source", choices=("startup", "resume", "clear", "compact"))
     p = sub.add_parser("round"); rs = p.add_subparsers(dest="action", required=True)
+    q = rs.add_parser("card", help="查本輪某一題的題卡"); q.add_argument("seq", type=int)
     q = rs.add_parser("start", help="排好整輪並列出題目資料（給 AI）")
     q.add_argument("-n", type=int); q.add_argument("--new-round", action="store_true",
                                                    help="上一輪已 checkpoint 結束、使用者明確說開始／繼續後才加")
@@ -2011,6 +2097,7 @@ def build_parser():
     p = sub.add_parser("import"); p.add_argument("file")
     p = sub.add_parser("stage"); p.add_argument("n", type=int, nargs="?")
     sub.add_parser("rebuild")
+    sub.add_parser("audit", help="唯讀資料健檢：要重新判斷的答錯、可能要拆的 unit、需要新變體的題")
     p = sub.add_parser("retire"); p.add_argument("key"); p.add_argument("--reason", required=True)
     sub.add_parser("variants")
     p = sub.add_parser("sql"); p.add_argument("query"); p.add_argument("--limit", type=int, default=200)
@@ -2064,7 +2151,7 @@ def build_parser():
 COMMANDS = {
     "init": lambda c, a: print(f"ok. db={DB_PATH}"), "resume": cmd_resume, "round": cmd_round, "record": cmd_record,
     "report": cmd_report, "due": cmd_due, "weak": cmd_weak, "stats": cmd_stats,
-    "checkpoint": cmd_checkpoint, "import": cmd_import, "stage": cmd_stage, "rebuild": cmd_rebuild,
+    "checkpoint": cmd_checkpoint, "import": cmd_import, "stage": cmd_stage, "rebuild": cmd_rebuild, "audit": cmd_audit,
     "retire": cmd_retire, "variants": cmd_variants, "sql": cmd_sql, "schema": cmd_schema, "task": cmd_task,
     "unit": lambda c, a: cmd_unit(c, a), "item": cmd_item, "seen": cmd_seen, "confusion": cmd_confusion,
 }

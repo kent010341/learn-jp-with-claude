@@ -117,3 +117,16 @@
 - 間隔重複與遺忘曲線、排程模型（目前排程為 FSRS 風格的簡化版）的依據。
 - 睡眠與記憶鞏固（目前以凌晨 4:00 為學習日日界）的依據。
 - 自述信心（metacognition）與猜測在排程中的處理依據。
+
+### 16. Cepeda, Pashler, Vul, Wixted & Rohrer（2006）— 分散練習的統合分析
+- citation：Cepeda, N. J., Pashler, H., Vul, E., Wixted, J. T., & Rohrer, D. (2006). Distributed practice in verbal recall tasks: A review and quantitative synthesis. *Psychological Bulletin*, 132(3), 354–380. https://doi.org/10.1037/0033-2909.132.3.354
+- 重點：839 個評估、317 個實驗；分散練習普遍優於集中練習，且最佳的複習間隔會隨「要記住多久」而變長。
+- 本專案怎麼用：答對後間隔要逐步拉長、答錯才縮短；「鞏固」（隔 21 天仍答對）只是標籤，不代表這段期間每天出題。
+- 限制：多為詞表、事實回憶；對規則類技能（計算等）效果較不一致。
+
+### 17. Ye, Su & Cao（2022）與 FSRS — 記憶模型與難度的 mean reversion
+- citation：Ye, J., Su, J., & Cao, Y. (2022). A stochastic shortest path algorithm for optimizing spaced repetition scheduling. *Proceedings of the 28th ACM SIGKDD Conference*, 4381–4390. https://doi.org/10.1145/3534678.3539081 ；FSRS 演算法說明：https://expertium.github.io/Algorithm.html
+- 重點：以穩定度與難度描述記憶狀態、依預期保留率排程。FSRS 每次更新難度時會往初始值拉回一部分（mean reversion），避免難度永遠卡在上下限。
+- 本專案怎麼用：排程是 FSRS 風格的簡化版。2026-11 發現難度卡在上限（第一次作答多半是 pretest 失敗、答對時難度幾乎不降、選擇題答對反而加難度），導致答對後間隔不拉長；
+  修正為：第一次答對前的失敗不決定難度、加入 mean reversion、選擇題答對不加難度（`tools/jl.py` 的 `apply_attempt`）。
+- 限制：本專案的參數未經個人資料擬合；FSRS 原本的初始難度假設學習者先讀過再測，不完全適用先測後教。mean reversion 的公式依社群整理的演算法說明（非原始論文）。

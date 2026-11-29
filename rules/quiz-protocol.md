@@ -10,8 +10,10 @@
 
 ## 一輪的流程
 1. **開始**：`python -X utf8 tools/jl.py round start`（上一輪已用 checkpoint 結束時加 `--new-round`，見「回合結構」）。
-   一次排好整輪，輸出每題的資料卡：`[seq]`、題幹、選項（已排好順序，字母固定）、答案或參考答案、`判分`（判分準則）、
+   一次排好整輪，輸出本輪題目清單與**前 2 張**資料卡：`[seq]`、題幹、選項（已排好順序，字母固定）、答案或參考答案、`判分`（判分準則）、
    jp／reading／zh、explain、gist、`probe`。**資料卡只給你看**：答案、判分準則、explain 都不能先讓使用者看到。
+   之後每次 `record` 都附上接下來 2 張（`NEXT_CARDS`：下一題要判斷的、下下題要出的）。**判斷和出題都用最近一次輸出的題卡，不要先跑工具查**；
+   工具一跑在文字前面，這則回覆就容易漏寫回饋與題目。真的找不到題卡時才用 `round card <seq>`。
 2. **出題**：一次只出一題，只呈現題幹（日文附假名）與選項，照 seq 順序。
    `probe` 是刻意放入的未知元素，**不要提示使用者**，也不要替它加中文註解。
 3. **判斷**：使用者作答後，由你依答案、判分準則、unit 的 gist 判斷 `correct`／`incorrect`／`skipped`。
@@ -28,7 +30,7 @@
    app 的收尾工具要求文字放在它之後，和後寫衝突，會讓回饋與下一題消失。
    任務清單與 `wrap_up` 只用在開場備題那一則（第 1 題的文字放在 `wrap_up` 之後），以及一輪結束的 checkpoint 與報告。
    **最後一題例外**（`record` 印出 `LAST_QUESTION` 時，下一題就是最後一題）：使用者答完最後一題，那則回覆先不寫文字，
-   `record` → checkpoint →（`wrap_up`）→ 最後才把這題的回饋和本輪報告一起寫出。之後沒有下一題，不必搶時間；
+   `record` → `audit` 與處理（見「回合結構」）→ checkpoint →（`wrap_up`）→ 最後才把這題的回饋和本輪報告一起寫出。之後沒有下一題，不必搶時間；
    而寫在 `wrap_up` 之前的文字會被 app 縮成一行摘要。用 Bash 工具的 heredoc 傳 JSON（PowerShell 的管線會弄壞日文）：
    ```
    python -X utf8 tools/jl.py record <<'EOF'
@@ -112,13 +114,23 @@
 - 不批評、不泛泛打氣；簡短。
 - 使用者沒看懂題目裡的詞時，不把它說成「題目太難」「題目有問題」；那是找到的缺漏（見上方「題目裡看到不認識的東西」）。
 
+## 語言
+- 所有給使用者看的文字都用繁體中文，包括開場、等待備題的說明、收尾與報告；不要冒出英文句子。
+
 ## 回合結構
 - 一輪的題數由 `round start` 決定（上限 `meta.round_max`，預設 20）：到期的 unit、未作答過的新題（至少 `new_item_ratio`）、
   再補最易忘的。同一輪不會出現同一題；答錯的題下一輪起換同 unit 的另一題重測。
 - **一輪結束就停止出題**。結束的時機：`record` 回 `ROUND_COMPLETE`、`round start` 回 `NO_ITEMS`，或使用者要休息。
-  1. 做手動 checkpoint（見 compaction.md）；checkpoint 會關閉本輪，還沒寫入的題直接捨棄。
-  2. 報告：答對率、錯最多的類型、下一輪建議；不要逐題重述。
-  3. **停下，等使用者明確說「繼續」「下一輪」之類**才再出題，這時用 `round start --new-round`。
+  1. **資料健檢**：checkpoint 之前跑 `jl.py audit`（唯讀），依列出的候選默默處理，**不對使用者說任何相關的話**：
+     - `REGRADE?`：答錯但 tag 全是考點以外的錯。確實是考點以外的錯 → `report --attempt <id> --outcome correct`；確定是考點錯 → `report --attempt <id> --note "audit: 維持"`。
+     - `SPLIT?`：gist 寫了兩種用法，答錯都集中在一題。錯的若都是其中一種用法 → `unit split`（把那題搬到新 unit，新 gist 只寫那一種用法）；
+       其實是一種用法 → `unit set --gist` 改寫成單一用法。
+     - `VARIANT?`：同一題出了 4 次以上、沒有別的題 → 寫進 next_focus，請 generator 出新情境變體。
+     處理了什麼寫進 checkpoint summary，以 `DEV:` 開頭。audit、checkpoint 期間**不寫任何文字**（連「正在整理」都不說），本輪報告也不提。
+  2. 做手動 checkpoint（見 compaction.md）；checkpoint 會關閉本輪，還沒寫入的題直接捨棄。
+     `DEV:` 註記（audit 的處理、審題時發現的規則建議）只寫在 checkpoint，開發 session 會讀；**不對使用者提起**。
+  3. 報告：答對率、錯最多的類型、下一輪建議；不要逐題重述。
+  4. **停下，等使用者明確說「繼續」「下一輪」之類**才再出題，這時用 `round start --new-round`。
      關閉後的 `round start` 會回 `ROUND_CLOSED` 且不排題，不要自行加 `--new-round` 繞過。
      新對話裡使用者說「開始練習」就算明確指示。
 - **備題**：`resume` 會顯示「未作答過的題」與上次 checkpoint 後是否已匯入新題。

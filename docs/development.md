@@ -31,8 +31,7 @@
 - 不在此限：錯字、程式 bug、測試或驗證失敗的修正等非設計面的修改。
 
 ## Review export
-- 先找出使用者的開發註記 `<jl-dev>` … `</jl-dev>`，逐條處理；舊的寫法（「以下備註…dev 才能看」）也照樣當成註記。
-- 對照練習 session 的完整紀錄（`~/.claude/projects/<專案>/<session>.jsonl`）看工具順序與輸出，不要只看匯出的畫面文字。
+- 一輪練習的 review 與後續修正照 `/review-export <export 路徑>` skill（`.claude/skills/review-export/SKILL.md`）的 SOP 進行。
 
 ## 改寫歷史作答
 - `unit split` 會改 `attempts.unit`：一個 unit 混了兩種用法時，舊作答跟著題目搬到新 unit，讓排程反映實際學到的用法。

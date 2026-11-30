@@ -37,6 +37,10 @@ def prepare(work, n):
     con = db(copy)
     con.execute("UPDATE rounds SET closed_ts=? WHERE closed_ts IS NULL", (time.time(),))
     con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('round_max',?)", (str(n),))
+    # 讓 resume 顯示「checkpoint 之後已匯入」：練習 session 不備題。備題會在真實的 data/rounds/ 寫檔、
+    # 匯入副本後刪檔，吃掉開發 session 正在準備的題目
+    con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_import',?)",
+                (json.dumps({"source": "e2e", "n": 0, "ts": time.time()}),))
     con.commit()
     con.close()
     return copy
@@ -158,6 +162,9 @@ def main():
     ap.add_argument("--model", default="sonnet")
     ap.add_argument("--keep", action="store_true", help="保留暫存資料夾")
     args = ap.parse_args()
+    rounds_dir = ROOT / "data" / "rounds"
+    if any(p.name != ".gitkeep" for p in rounds_dir.glob("*")):
+        sys.exit("data/rounds/ 有檔案（可能正在備題）：等備題匯入、清空後再跑 e2e")
     real_attempts = count(REAL_DB, "SELECT COUNT(*) FROM attempts")
     work = Path(tempfile.mkdtemp(prefix="jl_e2e_"))
     copy = prepare(work, args.n)

@@ -42,6 +42,7 @@
   腳本扮演學習者（奇數題答對、偶數題答錯），檢查每題回覆：回饋與下一題在 `record` 之前、之後只回「（已記錄）」、attempts 剛好多一筆、最後 checkpoint 關閉本輪。
 - 什麼時候跑：改了 `rules/quiz-protocol.md` 的出題流程，或 `record`／`round start` 的輸出之後。會花 API 費用（8 題約 9 次呼叫），不放進 unittest。
 - 需要 CLI 已登入（認證失敗會直接停下並說明）；真實資料庫不會被動到，跑完會核對 attempts 筆數。
+- 副本標成「已匯入新題」，練習 session 不備題（備題會寫真實的 `data/rounds/`）；`data/rounds/` 有檔案時（例如正在備題）腳本拒絕執行。
 - 學習者會在某一題附一段 `<jl-dev>` 註記，檢查回覆沒有提到它。
 - 涵蓋不到：桌面 app 的 ccd_turn 工具（`update_plan`／`wrap_up`）、回覆還沒結束就送出下一則（搶答）。這兩項只能在 app 裡實際練習時看。
 

@@ -1900,9 +1900,11 @@ def cmd_audit(con, args):
     if rows:
         found = True
         print("SPLIT?（gist 寫了兩種用法，答錯都集中在同一題：錯的若都是其中一種用法 → unit split；"
-              "其實是一種用法 → unit set --gist 改寫成單一用法）")
+              "其實是一種用法 → unit set --gist 改寫成單一用法；那題本身同時考兩種用法 → 不 split，"
+              "unit set --gist 改成答錯的那一種，另一種交給既有 unit）")
         for r in rows:
-            print(f"  {r['unit']}：{r['gist']}  答錯 {r['n_bad']} 次，都在 {r['item_key']}")
+            jp = con.execute("SELECT jp FROM items WHERE key=?", (r["item_key"],)).fetchone()["jp"]
+            print(f"  {r['unit']}：{r['gist']}  答錯 {r['n_bad']} 次，都在 {r['item_key']}（{jp or '-'}）")
             for a in con.execute("SELECT id, user_answer, outcome, tags, note FROM v_attempt_effective "
                                  "WHERE unit=? ORDER BY id", (r["unit"],)):
                 print(f"    attempt {a['id']} {a['outcome']}「{a['user_answer']}」 tags={a['tags'] or '-'}"
@@ -1916,8 +1918,41 @@ def cmd_audit(con, args):
         print("VARIANT?（同一題已出 4 次以上，該 unit×skill 只有這一題 → 寫進 next_focus 請 generator 出新情境變體）")
         for r in rows:
             print(f"  {r['item_key']} [{r['unit']}/{r['skill']}] 已出 {r['n']} 次")
+    rows = con.execute("""
+        SELECT e.id, e.item_key, e.unit, e.outcome, e.user_answer, u.jp, i.prompt, i.choices,
+          EXISTS(SELECT 1 FROM v_attempt_effective o WHERE o.unit=e.unit AND o.item_id!=e.item_id
+                 AND o.outcome='correct') known_elsewhere,
+          (e.note LIKE '%斷詞：%' OR EXISTS(SELECT 1 FROM attempt_reports r WHERE r.attempt_id=e.id
+                 AND r.note LIKE '%斷詞：%')) self_reported
+        FROM v_attempt_effective e JOIN units u ON u.unit=e.unit JOIN items i ON i.id=e.item_id
+        WHERE e.skill='comprehend' AND e.outcome IN ('incorrect','skipped') AND u.kind IN ('word','phrase')
+          AND COALESCE(u.jp,'')!=''
+          AND NOT EXISTS(SELECT 1 FROM attempt_reports r WHERE r.attempt_id=e.id AND r.note LIKE 'audit:%')
+        ORDER BY e.id""").fetchall()
+    # 只看「讀懂一整串假名」的題：詞的漢字沒出現在題幹（先去掉注音括號），選項也不是日文（是中文意思）
+    rows = [r for r in rows if _has_kanji(r["jp"]) and r["jp"] not in _strip_ruby(r["prompt"])
+            and not _has_kana(r["choices"]) and (r["known_elsewhere"] or r["self_reported"])]
+    if rows:
+        found = True
+        print("SEGMENT?（詞在題目裡只寫成假名，別處答對過或使用者說認得，這題卻答錯／跳過：可能是沒從整串假名切出詞 → "
+              "寫進 next_focus 請 generator 多出假名連寫的理解題，再 report --note \"audit: 斷詞\"；不改判）")
+        for r in rows:
+            why = "使用者自述斷詞" if r["self_reported"] else "同 unit 別題答對過"
+            print(f"  attempt {r['id']} {r['item_key']} [{r['unit']} {r['jp']}] {r['outcome']}「{r['user_answer']}」 {why}")
     if not found:
         print("AUDIT_EMPTY")
+
+
+def _strip_ruby(text):
+    return re.sub(r"[（(][぀-ヿ]+[）)]", "", text or "")
+
+
+def _has_kana(text):
+    return any("぀" <= ch <= "ヿ" for ch in text or "")
+
+
+def _has_kanji(text):
+    return any("一" <= ch <= "鿿" or ch == "々" for ch in text or "")
 
 
 def cmd_rebuild(con, args):

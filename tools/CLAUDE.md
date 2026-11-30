@@ -38,7 +38,7 @@ Windows 上若輸出亂碼，加 `-X utf8`：`python -X utf8 tools/jl.py ...`。
 | `seen link <id\|term> <unit>` | 把未知元素連到 unit（匯入時也可用 units 段的 `from_encounter`） |
 | `stage [n]` | 查看／設定階段（新題只從 stage <= n 抽） |
 | `rebuild` | 由 attempts＋自述重算全部 `unit_state`、`unit_stats` |
-| `audit` | 唯讀資料健檢：`REGRADE?`（答錯但只有考點以外的 tag）、`SPLIT?`（gist 兩種用法且答錯集中在一題）、`VARIANT?`（同一題出 4 次以上又沒有別題）。一輪結束、checkpoint 前由主對話處理，見 `../rules/quiz-protocol.md` |
+| `audit` | 唯讀資料健檢：`REGRADE?`（答錯但只有考點以外的 tag）、`SPLIT?`（gist 兩種用法且答錯集中在一題）、`VARIANT?`（同一題出 4 次以上又沒有別題）、`SEGMENT?`（詞在題目只寫假名、別處答對過或自述斷詞，這題卻答錯／跳過）。一輪結束、checkpoint 前由主對話處理，見 `../rules/quiz-protocol.md` |
 | `confusion add/taught/merge/drop` | `drop <id> --reason ..`：證據不成立時撤銷（保留紀錄）；之後同一組再 `add` 會恢復（`revived`）。附 `--attempt` 時次數依連結的作答計算，重複 add 不重複計。見 `../rules/quiz-protocol.md` 與 `../data/CLAUDE.md` |
 
 ## 題目 JSON 格式（seed 與 `data/rounds/*.json` 共用）

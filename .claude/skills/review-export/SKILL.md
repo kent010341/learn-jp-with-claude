@@ -46,7 +46,10 @@ export 檔路徑：`$ARGUMENTS`
 3. 實作。改 schema 時依「改 schema 時不要碰真實資料庫」。資料問題要修根源，讓練習 session 透過 `audit` 自己處理，不手動修資料。
 4. 跑 unittest；改到出題流程、`record`／`round start` 的輸出時跑 e2e（`docs/development.md`「假練習 e2e」），測試和修正的循環最多 3 次。
 5. 有 schema 變更時，測試通過後才遷移真實資料庫，並核對筆數。
-6. commit 並 push。commit 訊息的本文最後附上：
+6. **備題**：測試通過（有 schema 變更時則是真實資料庫遷移完）後，照 `rules/quiz-protocol.md`「回合結構」的備題與
+   `rules/subagent-policy.md`「呼叫規範」把未作答題補到一輪，讓下次練習一開始就能直接出題。generator／reviewer 在背景跑，和第 7 步沒有先後關係。
+   和練習 session 的差別只有：匯入後不 `round start`、不做 checkpoint；原本要寫進 checkpoint 的（reviewer 的規則建議、剔除題要練的點）列在給使用者的最終報告。
+7. commit 並 push。commit 訊息的本文最後附上：
    ```
    下輪驗證：
    - <下一輪練習要確認的行為>

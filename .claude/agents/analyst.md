@@ -17,6 +17,11 @@ tools: Read, Bash, Glob
    改判紀錄：`v_attempt_effective.regraded=1` 的題。
 3. 判斷信心與依據：猜測與「不確定」佔答對的比例、`intuition` 答對與答錯（語感被誤導之處）、
    以 `context`／`assisted` 答對而不算證據的 unit；`after_feedback` 自述與當下自述是否不一致。**不得以作答速度作為任何判斷依據。**
+   使用者常常什麼都不說，自述只是補充：每個判斷都要先用不靠自述的資料（outcome、tag、誘答、`v_comprehend_vs_produce`），自述只用來加強或修正。
+   - 會認（或選得出哪句自然）但說不出：`v_comprehend_vs_produce` 理解答對、產出答錯的 unit，建議多出產出題。
+     自述的 note 前綴 `語感覆蓋：`（語感覺得怪卻依規則改掉）是同一類的直接證據，一起列。
+   - note 前綴 `問：`（使用者主動追問的用法或對比）：彙整成對比題候選。
+   - note 前綴 `斷詞：` 與 `audit: 斷詞`：認得詞但沒從整串假名切出，建議多出假名連寫的理解題。
 4. 未知元素與答錯原因：
    - `v_encounters`：哪些在題目中看到的未知元素被看到多次仍是 open（建議升格成 unit）；刻意放的 probe 有多少被使用者回報看不懂。
    - `v_miss_reasons`：slip／probe／unreadable 的分佈。同一 unit 反覆以 slip 收場時要指出，可能是不熟而非粗心。

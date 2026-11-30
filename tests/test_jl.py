@@ -778,6 +778,40 @@ class TestAudit(Base):
         self.jl("report", "--attempt", aid, "--note", "audit: 維持")
         self.assertNotIn("REGRADE?", self.jl("audit").stdout)
 
+    def test_segment(self):
+        data = {"round_id": "seg", "stage": 0,
+                "units": [{"unit": "u_naka", "kind": "word", "jp": "中", "gist": "中＝裡面"}],
+                "items": [
+                    {"key": "naka_kana", "unit": "u_naka", "task": "choice", "prompt": "「着（つ）いた！もうなかだよ」在哪？",
+                     "choices": ["裡面", "門口"], "answers": ["裡面"], "jp": "もう中だよ", "scenario": "s"},
+                    {"key": "naka_kanji", "unit": "u_naka", "task": "choice", "prompt": "「店の中（なか）で待ってる」在哪？",
+                     "choices": ["裡面", "門口"], "answers": ["裡面"], "jp": "店の中で待ってる", "scenario": "s2"},
+                    {"key": "naka_jp_choice", "unit": "u_naka", "task": "choice", "prompt": "「裡面」怎麼說？",
+                     "choices": ["なか", "そと"], "answers": ["なか"], "jp": "中", "scenario": "s3"}]}
+        self.jl("import", self.write(data))
+        self.answer("naka_jp_choice", "そと", outcome="incorrect")             # 選項是日文：不是斷詞題
+        self.answer("naka_kana", "不知道", outcome="skipped")                   # 還沒有別處答對的證據
+        self.assertNotIn("SEGMENT?", self.jl("audit").stdout)
+        self.answer("naka_kanji", "裡面", now="2026-01-02T10:00")
+        out = self.jl("audit").stdout
+        self.assertIn("SEGMENT?", out)
+        self.assertIn("naka_kana", out)
+        self.assertNotIn("naka_jp_choice", out.split("SEGMENT?")[1])
+        aid = self.sql("SELECT id FROM v_attempt_effective WHERE item_key='naka_kana'")[0][0]
+        self.jl("report", "--attempt", aid, "--note", "audit: 斷詞")
+        self.assertNotIn("SEGMENT?", self.jl("audit").stdout)
+
+    def test_segment_self_report(self):
+        data = {"round_id": "seg2", "stage": 0,
+                "units": [{"unit": "u_oku", "kind": "word", "jp": "奥", "gist": "奥＝最裡面"}],
+                "items": [{"key": "oku_kana", "unit": "u_oku", "task": "choice", "prompt": "「おくのテーブルへどうぞ」去哪？",
+                           "choices": ["最裡面", "門口"], "answers": ["最裡面"], "jp": "奥のテーブルへどうぞ", "scenario": "s"}]}
+        self.jl("import", self.write(data))
+        self.answer("oku_kana", "不知道", outcome="skipped")
+        self.assertNotIn("SEGMENT?", self.jl("audit").stdout)
+        self.jl("report", "--note", "斷詞：認得 おく 但沒切出來")
+        self.assertIn("oku_kana", self.jl("audit").stdout)
+
 
 class TestDifficulty(Base):
     def test_pretest_failures_do_not_pin_difficulty(self):

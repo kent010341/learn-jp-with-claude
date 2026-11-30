@@ -130,3 +130,32 @@
 - 本專案怎麼用：排程是 FSRS 風格的簡化版。2026-11 發現難度卡在上限（第一次作答多半是 pretest 失敗、答對時難度幾乎不降、選擇題答對反而加難度），導致答對後間隔不拉長；
   修正為：第一次答對前的失敗不決定難度、加入 mean reversion、選擇題答對不加難度（`tools/jl.py` 的 `apply_attempt`）。
 - 限制：本專案的參數未經個人資料擬合；FSRS 原本的初始難度假設學習者先讀過再測，不完全適用先測後教。mean reversion 的公式依社群整理的演算法說明（非原始論文）。
+
+### 18. R. Ellis（2005）— 內隱與外顯知識可以分開量測
+- citation：Ellis, R. (2005). Measuring implicit and explicit knowledge of a second language: A psychometric study. *Studies in Second Language Acquisition*, 27(2), 141–172. https://doi.org/10.1017/S0272263105050096
+- 重點：五種測驗做因素分析，分出兩個因素：有時間壓力、靠「感覺」的作業（限時文法判斷、口頭模仿）對應內隱知識；不限時、可以想規則的作業對應外顯知識。兩種知識不是同一件事，學習者可能一邊對、一邊錯。
+- 本專案怎麼用：使用者自述「語感覺得怪、但依規則改掉而答錯」是兩種知識衝突的直接證據，值得記下（note 前綴「語感覆蓋：」）；使用者不自述時，以資料上的「理解／選自然的題答對、產出答錯」當替代訊號（`v_comprehend_vs_produce`），由 analyst 寫進出題規格。
+- 限制：只讀到摘要；Isemonger（2007）質疑操作型定義。本專案的選擇題沒有時間壓力，「選哪句自然」不等於內隱知識，只能當弱替代訊號，不改排程。
+
+### 19. Schmidt（1990）— noticing 假說
+- citation：Schmidt, R. W. (1990). The role of consciousness in second language learning. *Applied Linguistics*, 11(2), 129–158. https://doi.org/10.1093/applin/11.2.129
+- 重點：輸入要被「注意到」才會變成可學的材料。後來作者自己放寬成「注意到有幫助，但不是每個特徵都必要」。
+- 本專案怎麼用：使用者主動追問某個對比（隣 vs 横）代表已注意到差異，是出對比題的好時機；統一記在 note 前綴「問：」，由 analyst 彙整。沒有追問時不補問（「不主動逐題追問」維持），不影響排程。
+- 限制：只讀到摘要與二手資料；強版本有爭議（Truscott 等）。這裡只用弱版本。
+
+### 20. Webb（2007）— 接觸次數對詞彙知識的效果
+- citation：Webb, S. (2007). The effects of repetition on vocabulary knowledge. *Applied Linguistics*, 28(1), 46–65. https://doi.org/10.1093/applin/aml048
+- 重點：在語境中遇到同一個詞的次數越多，詞彙知識的多個面向（含產出）越好；後續研究（Chen & Truscott 2010）大致一致，但延後測驗時接收與產出的差異會反轉。
+- 本專案怎麼用：想不起或不認識詞（vocab 型錯誤）時，回饋多給 2–3 個短的真實片段，等於在同一次回饋裡多接觸幾次、換幾個語境；其他錯誤維持「正解＋差異點」的簡短回饋（#13 的回饋品質與一致性優先）。
+- 限制：只讀到書目與二手摘要，具體效果量未查證；研究是閱讀中的附帶學習，不是測驗後回饋。例句數量 2–3 是本專案的折衷，不是文獻給的數字。
+
+### 21. Field（2008）— 第二語言聽解的斷詞
+- citation：Field, J. (2008). Revising segmentation hypotheses in first and second language listening. *System*, 36(1)（頁碼待查證）
+- 重點：從連續語流切出單字（lexical segmentation）和認得單字是不同的能力；學習者「認得這個詞，卻沒能從連續語流切出來」是聽不懂的常見原因之一。建議做針對斷詞的練習。
+- 本專案怎麼用：全假名台詞保留，作為聽解的替代（看不到漢字、要自己切詞）。「同一 unit 在別的題答對過，卻在全假名理解題答錯／跳過」視為斷詞缺口，由 `audit` 的 `SEGMENT?` 列出，寫進 next_focus 請 generator 多出假名連寫的理解題；使用者自述時 note 前綴「斷詞：」。
+- 限制：只讀到摘要與二手整理；原研究是聽覺輸入，文字的全假名只是近似（沒有語音線索，也沒有漢字幫忙）。
+
+### 結論（2026-11，Round 5 review：自述與沉默兩條路徑）
+- 使用者可能一路只給答案、不自述。新訊號都要有不靠自述的路徑（AI 判的 tag、資料推得的 audit 候選、analyst 彙整），自述只讓它更精確。
+- 「miss 不從答案推論」維持；沉默使用者的粗心會被當一般失誤、多複習一次，成本可接受。
+- unit 粒度（audit 的 `SPLIT?` 碰到一題同時考兩種用法）沒有找到直接的文獻，依實務處理：複合題不拆，改寫 gist 或併入既有 unit。

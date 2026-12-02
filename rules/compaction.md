@@ -13,5 +13,5 @@
 python tools/jl.py checkpoint --summary "<摘要>" --next "<下一步焦點>"
 ```
 - summary：本次觀察到的錯誤模式、使用者的偏好與糾正、已做/未做的事（數字類資料庫已有，不必重抄）。
-- next：下一輪建議的題型配額與要優先處理的 unit／混淆。寫「需要新題」之前先看 `resume` 的未作答題數：夠一輪就不需要。
+- next：下一輪建議的題型配額與要優先處理的 unit／混淆。未作答題數與夠不夠一輪照 `record` 印的 `UNSEEN:` 行寫，不要估；那行列出的 unit 已有新題，不必再要求新變體。
 - 使用者等待回答某題時不要做 checkpoint 或建議 compact。

@@ -1077,6 +1077,17 @@ def unseen_items(con):
                        (int(meta(con, "stage")),)).fetchall()
 
 
+def unseen_status_line(con):
+    """一輪結束時給 checkpoint 用：未作答題數、涵蓋的 unit、夠不夠一輪（next_focus 照這行寫，不要估）。"""
+    total, by_src = unseen_summary(con)
+    units = sorted({r["unit"] for r in unseen_items(con)})
+    need = int(meta(con, "round_max"))
+    verdict = ("夠一輪，下輪不必備題" if total >= need
+               else f"不夠一輪（{need} 題）→ next_focus 寫明下輪前要備題")
+    return (f"UNSEEN: 未作答過的題 {total}（{by_src or '無'}）；{verdict}。"
+            f"已有未作答題的 unit（不必再要求新變體）：{'、'.join(units) or '無'}")
+
+
 def unseen_summary(con):
     rows = con.execute("""SELECT source, COUNT(*) n FROM v_unseen_items WHERE stage<=? GROUP BY source
                           ORDER BY MIN(item_id)""", (int(meta(con, "stage")),)).fetchall()
@@ -1396,13 +1407,15 @@ def cmd_record(con, args):
         print_cards(con, r["id"], limit=CARDS_AHEAD)
         if r["recorded"] == r["planned"] - 1:
             print(f"LAST_QUESTION：seq {r['next_seq']} 是本輪最後一題。使用者答完後，那則回覆先不寫文字："
-                  "record → audit 與處理 → checkpoint →（wrap_up）→ 最後才把這題的回饋和本輪報告一起寫出。")
+                  "record → audit 與處理 → checkpoint →（wrap_up）→ 最後才把這題的回饋和本輪報告一起寫出。"
+                  "那則訊息裡的 <jl-dev> 註記同樣完全忽略：回饋不提排程、間隔、到期日。")
         print("END_OF_REPLY：下一題已在上面的文字裡。只回一行「（已記錄）」就結束：不重印回饋或題目，不呼叫 wrap_up／update_plan。")
     else:
         n_ok = con.execute("SELECT COUNT(*) FROM v_attempt_effective WHERE round_id=? AND outcome='correct'",
                            (r["id"],)).fetchone()[0]
         print(f"ROUND_COMPLETE: 本輪 {r['planned']} 題已全部記錄，答對 {n_ok}。先 `jl.py audit` 並默默處理，再做手動 checkpoint 結束本輪（這段期間不寫任何文字），"
               "最後一題的回饋和本輪報告一起寫在最後，然後等使用者指示。")
+        print(unseen_status_line(con))
 
 
 def cmd_report(con, args):

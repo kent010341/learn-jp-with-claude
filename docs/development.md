@@ -38,6 +38,10 @@
 ## Review export
 - 一輪練習的 review 與後續修正照 `/review-export <export 路徑>` skill（`.claude/skills/review-export/SKILL.md`）的 SOP 進行。
 
+## 決策清單
+- `docs/decisions.md` 記錄判斷過「不修／維持現狀」的事項與理由。提出修正前先對照；已決定的不再提，除非有新的證據。
+- 規則要通用，不為單一使用者的作答習慣或單次事件新增特例（原則寫在該檔開頭）。
+
 ## 改寫歷史作答
 - `unit split` 會改 `attempts.unit`：一個 unit 混了兩種用法時，舊作答跟著題目搬到新 unit，讓排程反映實際學到的用法。
   這是開發期（單一使用者）才允許的破壞性操作，修改記在 `item_edits`。平常由練習 session 在一輪結束時依 `jl.py audit` 的 `SPLIT?` 執行，開發 session 不手動拆。
@@ -48,7 +52,7 @@
 - 什麼時候跑：改了 `rules/quiz-protocol.md` 的出題流程，或 `record`／`round start` 的輸出之後。會花 API 費用（8 題約 9 次呼叫），不放進 unittest。
 - 需要 CLI 已登入（認證失敗會直接停下並說明）；真實資料庫不會被動到，跑完會核對 attempts 筆數。
 - 副本標成「已匯入新題」，練習 session 不備題（備題會寫真實的 `data/rounds/`）；`data/rounds/` 有檔案時（例如正在備題）腳本拒絕執行。
-- 學習者會在某一題附一段 `<jl-dev>` 註記，檢查回覆沒有提到它。
+- 學習者會在第 2 題和最後一題各附一段 `<jl-dev>` 註記（最後一題的是排程相關的誘餌），檢查回覆沒有提到它。
 - 涵蓋不到：桌面 app 的 ccd_turn 工具（`update_plan`／`wrap_up`）、回覆還沒結束就送出下一則（搶答）。這兩項只能在 app 裡實際練習時看。
 
 ## 其他

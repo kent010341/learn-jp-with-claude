@@ -204,6 +204,19 @@ class TestRecord(Base):
         self.assertNotIn("END_OF_REPLY", out)  # 一輪結束時還要 checkpoint 與回報
         r = self.sql("SELECT round_id, seq FROM v_attempt_effective")[0]
         self.assertEqual((r["round_id"], r["seq"]), (1, s1))
+        # checkpoint 的 next_focus 照這行寫未作答題數，不要估
+        unseen = [l for l in out.splitlines() if l.startswith("UNSEEN:")]
+        self.assertEqual(len(unseen), 1)
+        n = self.sql("SELECT COUNT(*) FROM v_unseen_items WHERE stage <= (SELECT CAST(value AS INT) FROM meta WHERE key='stage')")[0][0]
+        self.assertIn(f"未作答過的題 {n}", unseen[0])
+        self.assertIn("不夠一輪", unseen[0])  # 測試種子遠少於 round_max
+
+    def test_last_question_reminds_to_ignore_dev_notes(self):
+        s1 = self.add("e_long")
+        self.jl("round", "add", "b_free")
+        out = self.record([{"seq": s1, "answer": "おおきい", "outcome": "correct"}]).stdout
+        self.assertIn("LAST_QUESTION", out)
+        self.assertIn("<jl-dev>", out)
 
     def test_mid_round_record_ends_reply(self):
         s1 = self.add("e_long")

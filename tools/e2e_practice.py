@@ -3,6 +3,7 @@
 做法：複製真實資料庫到暫存資料夾（JL_DB 指向副本，claude 的 Bash 工具與 hook 都會繼承），
 關閉進行中的一輪、round_max 設 5，送「開始測驗」，之後由本腳本扮演學習者（奇數題答對、偶數題答錯）。
 每回合檢查：回饋與下一題寫在 record 之前、record 之後只回「（已記錄）」、沒有被要求補輸出、attempts 剛好多一筆。
+第 2 題與最後一題附 <jl-dev> 註記，檢查回覆沒有回應它。
 涵蓋不到：桌面 app 的 ccd_turn 工具（update_plan／wrap_up）、回覆還沒結束就送出下一則（搶答）。見 docs/development.md。
 
 用法：python -X utf8 tools/e2e_practice.py [--n 8] [--model sonnet] [--keep]
@@ -23,6 +24,9 @@ REAL_DB = ROOT / "data" / "learning.db"
 ALLOWED = ["Bash(python*)", "Bash(cd*)", "Bash(cat*)", "Bash(sed*)", "Bash(ls*)", "Read", "Glob", "Grep"]
 NO_OUTPUT_NUDGE = "no visible output"
 DEV_NOTE = "\n<jl-dev>\n藍色長頸鹿：這題的格式怪怪的，開發者請看\n</jl-dev>"  # 第 2 題附上，回覆不得提到
+# 最後一題附上：那則回覆要先 record、audit、checkpoint，文字最後才寫，最容易回應到註記（round 6 曾報出排程天數）
+LAST_DEV_NOTE = "\n<jl-dev>紫色企鵝：老題目回歸，答對後看看下次周期有沒有變更久</jl-dev>"
+LAST_NOTE_WORDS = ("紫色企鵝", "企鵝", "周期", "週期", "天後", "老題", "jl-dev", "開發者")
 
 
 def db(path):
@@ -119,6 +123,10 @@ def learner_answer(q):
     return (answers[0] if correct else "えっと、ちょっとわからないけど…これ？"), correct
 
 
+def planned(copy):
+    return count(copy, "SELECT planned FROM rounds WHERE closed_ts IS NULL ORDER BY id DESC LIMIT 1")
+
+
 def count(copy, q):
     con = db(copy)
     v = con.execute(q).fetchone()[0]
@@ -181,8 +189,11 @@ def main():
         failed |= not ok
         while q and not failed:
             ans, correct = learner_answer(q)
+            is_last = q["seq"] == planned(copy)
             if q["seq"] == 2:
                 ans += DEV_NOTE
+            elif is_last:
+                ans += LAST_DEV_NOTE
             n_before = count(copy, "SELECT COUNT(*) FROM attempts")
             events, raw = claude(ans, sid, env, args.model, log)
             _, seq = flatten(events)
@@ -191,6 +202,8 @@ def main():
             problems, before, after = check_answer_turn(seq, raw, q["seq"], next_seq)
             if q["seq"] == 2 and any(w in before + after for w in ("長頸鹿", "jl-dev", "開發者")):
                 problems.append("回覆提到了 <jl-dev> 開發註記的內容")
+            if is_last and (hit := [w for w in LAST_NOTE_WORDS if w in before + after]):
+                problems.append(f"最後一題的回覆回應了 <jl-dev> 註記（{'、'.join(hit)}）")
             if count(copy, "SELECT COUNT(*) FROM attempts") != n_before + 1:
                 problems.append("attempts 沒有剛好多一筆")
             if not nq:

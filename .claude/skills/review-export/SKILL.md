@@ -41,7 +41,7 @@ export 檔路徑：`$ARGUMENTS`
 報告完就停止，等使用者決定要修哪些。使用者只要 review 時，不進入階段二。
 
 ## 階段二：修正（使用者同意後）
-1. 範圍較大或有疑問時先進 plan mode 和使用者討論。
+1. 範圍較大或有疑問時先進 plan mode 和使用者討論。開始改檔前從最新的 `develop` 切出新分支（`docs/development.md`「分支」）。
 2. 設計面的修改先對照理論（`docs/development.md`「設計決策要有理論依據」）。
 3. 實作。改 schema 時依「改 schema 時不要碰真實資料庫」。資料問題要修根源，讓練習 session 透過 `audit` 自己處理，不手動修資料。
 4. 跑 unittest；改到出題流程、`record`／`round start` 的輸出時跑 e2e（`docs/development.md`「假練習 e2e」），測試和修正的循環最多 3 次。
@@ -49,7 +49,7 @@ export 檔路徑：`$ARGUMENTS`
 6. **備題**：測試通過（有 schema 變更時則是真實資料庫遷移完）後，照 `rules/quiz-protocol.md`「回合結構」的備題與
    `rules/subagent-policy.md`「呼叫規範」把未作答題補到一輪，讓下次練習一開始就能直接出題。generator／reviewer 在背景跑，和第 7 步沒有先後關係。
    和練習 session 的差別只有：匯入後不 `round start`、不做 checkpoint；原本要寫進 checkpoint 的（reviewer 的規則建議、剔除題要練的點）列在給使用者的最終報告。
-7. commit 並 push。commit 訊息的本文最後附上：
+7. commit 後合併回 `develop` 並 push `develop`；分支本身不 push（`docs/development.md`「分支」）。commit 訊息的本文最後附上：
    ```
    下輪驗證：
    - <下一輪練習要確認的行為>

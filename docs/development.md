@@ -2,6 +2,11 @@
 
 本專案目前只有一位使用者，也就是開發者本人。以下規則在這個前提下成立；有第二位使用者時要重新檢討。
 
+## 分支
+- 每次開發前，從最新的 `develop` 切出新分支：`git switch develop`、`git pull`、`git switch -c <分支名>`。
+- 修改都 commit 在這個分支上；分支本身不 push。
+- 完成後合併回 `develop` 並 push：`git switch develop`、`git merge <分支名>`、`git push origin develop`。
+
 ## 資料庫遷移
 - **允許破壞性改寫學習進度**：改 schema 時，不必保證每一筆舊資料都完整保留，丟失部分資料也沒關係。
 - 遷移後的值由 AI 決定，標準只有一個：**下一輪測驗仍然有意義**。也就是說：

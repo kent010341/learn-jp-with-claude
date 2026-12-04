@@ -45,9 +45,15 @@ export 檔路徑：`$ARGUMENTS`
 
 ## 階段二：修正（使用者同意後）
 1. 範圍較大或有疑問時先進 plan mode 和使用者討論。開始改檔前從最新的 `develop` 切出新分支（`docs/development.md`「分支」）。
+   **plan 審查**：plan（或修正建議清單）寫好、實作之前，用 subagent 呼叫 `overfit-review:goodhart-plan-check` 審查，依結果修訂後再請使用者確認，並在回覆中說明改了什麼。
+   沒安裝這個 skill（不在可用 skill 清單）時，改請 subagent 用同樣的目的自己審：逐項判定每個修正是通用的、只讓眼前個案過關、只改量尺，還是為單次失誤立規則，並給通用化方向。
+   連這樣都做不到就跳過，在給使用者的報告中說明。
 2. 設計面的修改先對照理論（`docs/development.md`「設計決策要有理論依據」）。
 3. 實作。改 schema 時依「改 schema 時不要碰真實資料庫」。資料問題要修根源，讓練習 session 透過 `audit` 自己處理，不手動修資料。
-4. 跑 unittest；改到出題流程、`record`／`round start` 的輸出時跑 e2e（`docs/development.md`「假練習 e2e」），測試和修正的循環最多 3 次。
+4. 跑 unittest；改到出題流程、`record`／`round start` 的輸出時跑 e2e（`docs/development.md`「假練習 e2e」）。
+   **holdout 測試**：接著用 subagent 呼叫 `overfit-review:goodhart-holdout-test` 測試修正（交代修正要解決的機制，不只個案；請它也測不該受影響的鄰近情況）。
+   沒安裝這個 skill 時，改請 subagent 用同樣的目的自己測：自己產生主對話沒看過的同類與鄰近案例，只回報失敗類型與原因，不列案例。連這樣都做不到就跳過，在最終報告中說明。
+   失敗就修正再重測；unittest、e2e、holdout 合計的測試和修正循環最多 3 次。
 5. 有 schema 變更時，測試通過後才遷移真實資料庫，並核對筆數。
 6. **備題**：測試通過（有 schema 變更時則是真實資料庫遷移完）後，照 `rules/quiz-protocol.md`「回合結構」的備題與
    `rules/subagent-policy.md`「呼叫規範」把未作答題補到一輪，讓下次練習一開始就能直接出題。generator／reviewer 在背景跑，和第 7 步沒有先後關係。

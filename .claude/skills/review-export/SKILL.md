@@ -74,7 +74,7 @@ export 檔路徑：`$ARGUMENTS`
    資料庫已經是 develop 的 schema，和正式版相同，不需要遷移。
 4. 合回 develop：release 分支上有第 2 步的 commit 時，`git switch develop`、`git merge --no-ff release/v<N>`、`git push origin develop`；
    沒有就不需要（那些 commit 本來就在 develop）。最後 `git branch -d release/v<N>`（release 分支不 push）。
-5. 工作目錄：develop 上沒有剩下未發布的 commit → 停在 master，之後在 master 練習（穩定模式）。
+5. 工作目錄：develop 上沒有剩下未發布的 commit → develop 也移到 master（`git switch develop`、`git merge --ff-only master`、`git push origin develop`，兩邊在同一個 commit），再 `git switch master`，之後在 master 練習（穩定模式）。
    第 1 步有沒發布的 commit（練習後才加、會影響練習）→ 切回 develop，仍是開發模式，下一輪在 develop 練習驗證它們；這次的下輪驗證寫它們要確認的行為。
 
 **防止無限迴圈**：同一個高或中風險問題已經針對它修正過 2 次，之後的練習又出現（也就是第 3 次觀察到），就不再加規則修補。「同一個」依產生問題的機制判斷，不依現象的描述文字。

@@ -28,6 +28,10 @@ ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = Path(os.environ.get("JL_DB") or ROOT / "data" / "learning.db")
 SEED_DIR = Path(os.environ.get("JL_SEED") or ROOT / "curriculum" / "seed")
 SCHEMA_VERSION = 8
+# 最近一個正式版（master 上的 tag vN）的 schema 版本。從這一版遷移必須無損（見 docs/development.md「資料庫遷移」）；
+# 發布時若 schema 有變就更新，並用 tools/make_release_fixture.py 重產 tests/fixtures/release_schema.sql。
+# JL_RELEASED_SCHEMA 只給測試用。
+RELEASED_SCHEMA = int(os.environ.get("JL_RELEASED_SCHEMA") or 8)
 
 DEFAULT_META = {
     "stage": "0",
@@ -435,7 +439,10 @@ def _peek_version(path):
         if "meta" not in names:
             return None if "items" not in names else 0
         r = con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        return int(r[0]) if r else 0
+        try:
+            return int(r[0]) if r else 0
+        except (TypeError, ValueError):
+            return -1   # 無法辨識：當成太舊，migrate 會拒絕並說明
     finally:
         con.close()
 
@@ -455,40 +462,139 @@ def _create(con):
 DERIVED_TABLES = ("unit_state", "unit_stats")   # 遷移時不搬，遷移後 rebuild 重算
 
 
+def version_gate(args):
+    """資料庫與程式的 schema 版本不同時，除了 migrate 以外的指令都不執行（不自動遷移）。
+    回傳要印的訊息與 exit code；版本相同或還沒有資料庫時回傳 None。"""
+    if args.cmd == "migrate" or not DB_PATH.exists():
+        return None
+    hook = (args.cmd == "resume" and args.hook) or (args.cmd == "checkpoint" and args.auto)
+    try:
+        v = _peek_version(DB_PATH)
+    except sqlite3.DatabaseError as e:
+        return (f"DB_ERROR: 資料庫無法讀取（{e}）。不要自行處理：停止並告訴使用者。"), (0 if hook else 2)
+    if v is None or v == SCHEMA_VERSION:
+        return None
+    if v < SCHEMA_VERSION:
+        msg = (f"MIGRATION_NEEDED: 資料庫是 schema v{v}，程式是 v{SCHEMA_VERSION}。"
+               f"先執行 `python -X utf8 tools/jl.py migrate`（會先備份），成功後再重跑剛才的指令。")
+    else:
+        msg = (f"DB_NEWER: 資料庫是 schema v{v}，比程式 v{SCHEMA_VERSION} 新（程式版本不對，可能切到了舊的分支）。"
+               f"不要自行處理：停止並告訴使用者。")
+    return msg, (0 if hook else 2)
+
+
 def connect():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    migrated = None
-    if DB_PATH.exists():
-        v = _peek_version(DB_PATH)
-        if v is not None and v < SCHEMA_VERSION:
-            if v < 5:
-                raise SystemExit(f"[migrate] 只支援從 schema v5 起遷移（目前 v{v}）；更舊的備份請用舊版 jl.py 先升到 v5")
-            bak = DB_PATH.with_name(f"{DB_PATH.stem}.v{v}.bak.db")
-            if not bak.exists():
-                shutil.copy2(DB_PATH, bak)
-            migrate_copy(DB_PATH, v)
-            migrated = (v, bak.name)
     con = sqlite3.connect(DB_PATH)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
     _create(con)
     con.commit()
-    if migrated:
-        rebuild_all(con)
-        con.commit()
-        print(f"[migrate] schema v{migrated[0]} -> v{SCHEMA_VERSION} 完成（備份：{migrated[1]}），已重算排程",
-              file=sys.stderr)
     return con
 
 
-def migrate_copy(path, old_version):
+def cmd_migrate(args):
+    """顯式遷移：備份 → 以新 schema 重建並搬資料 →（從正式版遷移時）無損檢查 → rebuild 衍生表。"""
+    if not DB_PATH.exists():
+        print("還沒有資料庫，不需要遷移。")
+        return
+    try:
+        v = _peek_version(DB_PATH)
+    except sqlite3.DatabaseError as e:
+        raise SystemExit(f"DB_ERROR: 資料庫無法讀取（{e}）。不要自行處理：停止並告訴使用者。")
+    if v is None or v == SCHEMA_VERSION:
+        print(f"MIGRATION_OK: 資料庫已是 schema v{SCHEMA_VERSION}，不需要遷移。")
+        return
+    if v > SCHEMA_VERSION:
+        raise SystemExit(f"DB_NEWER: 資料庫 schema v{v} 比程式 v{SCHEMA_VERSION} 新，不能降版遷移。停止並告訴使用者。")
+    if v < 5:
+        raise SystemExit(f"MIGRATION_FAILED: 只支援從 schema v5 起遷移（資料庫標記是 v{v}，-1 表示無法辨識）；"
+                         f"停止並告訴使用者。")
+    bak = DB_PATH.with_name(f"{DB_PATH.stem}.v{v}.bak.db")
+    if bak.exists():   # 同版本的舊備份（例如上次失敗的 migrate 留下的）改名保留，備份一律是遷移前這一刻的資料
+        stamp = int(time.time() * 1000)
+        while bak.with_name(f"{DB_PATH.stem}.v{v}.bak.{stamp}.db").exists():
+            stamp += 1
+        bak.rename(bak.with_name(f"{DB_PATH.stem}.v{v}.bak.{stamp}.db"))
+    shutil.copy2(DB_PATH, bak)
+    lossless = v <= RELEASED_SCHEMA   # 正式版（或更舊）的資料一律要無損；開發中間版之間才允許破壞性遷移
+    migrate_copy(DB_PATH, v, lossless=lossless)
+    con = connect()
+    rebuild_all(con)
+    con.commit()
+    n = con.execute("SELECT count(*) FROM attempts").fetchone()[0]
+    print(f"MIGRATION_OK: schema v{v} -> v{SCHEMA_VERSION} 完成（備份：{bak.name}；"
+          f"{'從正式版遷移，無損檢查通過' if lossless else '開發版之間的遷移'}；作答 {n} 筆），已重算排程。")
+
+
+# 從正式版遷移時，搬到別處或改寫了值的欄位／表要登記在這裡，並附驗證 SQL（在新庫 ATTACH 舊庫為 old 後執行，
+# 回傳「沒有正確搬過去」的筆數，必須是 0）。key：(表, 欄位)；整張表搬走用 (表, None)。
+MIGRATION_CHANGES = {}
+MIGRATION_META_RESET = ("schema_version", "round_closed")   # 遷移時刻意重設的 meta key
+
+
+def check_lossless(con):
+    """以舊庫（old）的每張表為準，確認資料都在新庫（main）裡：筆數相同、同名欄位的值逐列相同；
+    新庫沒有的表或欄位、值被改寫的欄位，必須登記在 MIGRATION_CHANGES 且驗證 SQL 回傳 0。回傳問題清單。"""
+    problems = []
+
+    def verify(key, what):
+        if key not in MIGRATION_CHANGES:
+            problems.append(f"{what}（沒有登記在 MIGRATION_CHANGES）")
+            return
+        bad = con.execute(MIGRATION_CHANGES[key][1]).fetchone()[0]
+        if bad:
+            problems.append(f"{what}：驗證 SQL 回報 {bad} 筆沒有正確搬過去")
+
+    def has_rows(sql):
+        return con.execute(f"SELECT EXISTS({sql})").fetchone()[0]
+
+    old_tables = [r[0] for r in con.execute("SELECT name FROM old.sqlite_master WHERE type='table' "
+                                            "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+    new_tables = {r[0] for r in con.execute("SELECT name FROM main.sqlite_master WHERE type='table'")}
+    for t in old_tables:
+        if t in DERIVED_TABLES:
+            continue
+        where = f" WHERE key NOT IN ({','.join(repr(k) for k in MIGRATION_META_RESET)})" if t == "meta" else ""
+        if t not in new_tables:
+            if has_rows(f"SELECT 1 FROM old.{t}"):
+                verify((t, None), f"表 {t} 在新 schema 不存在")
+            continue
+        old_cols = [r[1] for r in con.execute(f"PRAGMA old.table_info({t})")]
+        new_cols = {r[1] for r in con.execute(f"PRAGMA main.table_info({t})")}
+        same = []
+        for c in old_cols:
+            if (t, c) in MIGRATION_CHANGES:
+                verify((t, c), f"{t}.{c} 有改寫")
+            elif c not in new_cols:
+                if has_rows(f"SELECT 1 FROM old.{t} WHERE {c} IS NOT NULL" + where.replace(" WHERE", " AND")):
+                    verify((t, c), f"{t}.{c} 在新 schema 不存在")
+            else:
+                same.append(c)
+        n_old = con.execute(f"SELECT count(*) FROM old.{t}{where}").fetchone()[0]
+        n_new = con.execute(f"SELECT count(*) FROM main.{t}{where}").fetchone()[0]
+        if n_old != n_new:
+            problems.append(f"{t} 筆數不同：舊 {n_old}，新 {n_new}")
+        if same:
+            cols = ",".join(same)
+            for a, b in (("old", "main"), ("main", "old")):
+                if has_rows(f"SELECT {cols} FROM {a}.{t}{where} EXCEPT SELECT {cols} FROM {b}.{t}{where}"):
+                    problems.append(f"{t} 有值不一致（欄位 {cols}）")
+                    break
+    return problems
+
+
+def migrate_copy(path, old_version, lossless=False):
     """通用遷移：以目前的 SCHEMA 建新檔，逐表搬移兩邊都有的欄位，再替換原檔（原檔已備份）。
-    開發期允許破壞性改寫（見 docs/development.md）：新欄位取預設值，衍生表不搬、之後 rebuild。"""
+    開發版之間允許破壞性改寫（見 docs/development.md）：新欄位取預設值，衍生表不搬、之後 rebuild。
+    lossless（從正式版遷移）時先跑 check_lossless，有問題就不替換原檔。"""
     tmp = path.with_name(path.name + ".migrating")
     if tmp.exists():
         tmp.unlink()
     new = sqlite3.connect(tmp)
     new.execute(f"ATTACH DATABASE ? AS old", (str(path),))
+    problems = []
+    error = None
     try:
         new.executescript(SCHEMA)
         tables = [r[0] for r in new.execute("SELECT name FROM main.sqlite_master WHERE type='table' "
@@ -502,13 +608,25 @@ def migrate_copy(path, old_version):
             cols = ",".join(c for c in new_cols if c in old_cols)
             q = f"INSERT INTO main.{t}({cols}) SELECT {cols} FROM old.{t}"
             if t == "meta":
-                q += " WHERE key NOT IN ('schema_version','round_closed')"
+                q += f" WHERE key NOT IN ({','.join(repr(k) for k in MIGRATION_META_RESET)})"
             new.execute(q)
         _post_migrate(new, old_version)
+        # 換檔前就寫好版本號：換檔後才中斷也不會留下沒有版本標記的新 schema 資料庫
+        new.execute("INSERT OR REPLACE INTO main.meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
         new.commit()
+        if lossless:
+            problems = check_lossless(new)
         new.execute("DETACH DATABASE old")
+    except sqlite3.Error as e:   # 例如舊值不符合新 schema 的約束
+        error = e
     finally:
         new.close()
+    if error:
+        tmp.unlink()
+        raise SystemExit(f"MIGRATION_FAILED: 搬資料時出錯（{error}），原資料庫沒有變動。")
+    if problems:
+        tmp.unlink()
+        raise SystemExit("MIGRATION_FAILED: 從正式版遷移的無損檢查沒過，原資料庫沒有變動：\n  - " + "\n  - ".join(problems))
     os.replace(tmp, path)
 
 
@@ -2119,6 +2237,7 @@ def build_parser():
     ap = argparse.ArgumentParser(prog="jl.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init")
+    sub.add_parser("migrate", help="資料庫 schema 比程式舊時遷移（先備份；從正式版遷移時做無損檢查）")
     p = sub.add_parser("resume")
     p.add_argument("--hook", action="store_true", help="由 SessionStart hook 呼叫（從 stdin 讀 source）")
     p.add_argument("--source", choices=("startup", "resume", "clear", "compact"))
@@ -2209,6 +2328,13 @@ def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     args = build_parser().parse_args()
+    if args.cmd == "migrate":
+        cmd_migrate(args)
+        return
+    gate = version_gate(args)
+    if gate:
+        print(gate[0])
+        sys.exit(gate[1])
     con = connect()
     ensure_seeds(con)
     COMMANDS[args.cmd](con, args)

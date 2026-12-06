@@ -66,12 +66,15 @@ export 檔路徑：`$ARGUMENTS`
 1. 決定**發布目標**：練習的那個 commit。練習之後 develop 上新增的 commit，只有**全部**只改到開發用檔案
    （`.claude/skills/review-export/`、`docs/`、`references/`、`tests/`、`tools/make_release_fixture.py`、`tools/e2e_practice.py`）時才一起發布，
    其他檔案一律視為會影響練習、還沒被驗證，這次不發布。
-2. 發布目標的 `SCHEMA_VERSION` 和上一個正式版不同時：從發布目標切 `release/v<N>`（`git switch -c release/v<N> <發布目標>`），
-   更新 `RELEASED_SCHEMA`、跑 `tools/make_release_fixture.py`、跑 unittest，commit（只改這個常數與 fixture），以這個 commit 當新的發布目標；
-   發布後把 master 合回 develop（`git switch develop`、`git merge master`、`git push origin develop`），刪掉 `release/v<N>`。
-3. `git switch master`、`git pull`、`git merge --ff-only <發布目標>`（不能 fast-forward 就停下問使用者）、`git tag -a v<N> -m "<摘要>"`、
-   `git push origin master v<N>`。資料庫已經是 develop 的 schema，和正式版相同，不需要遷移。
-4. 工作目錄：develop 上沒有剩下未發布的 commit → 停在 master，之後在 master 練習（穩定模式）。
+2. 從發布目標切 release 分支：`git switch -c release/v<N> <發布目標>`。
+   發布目標的 `SCHEMA_VERSION` 和上一個正式版不同時，在這個分支上更新 `RELEASED_SCHEMA`、跑 `tools/make_release_fixture.py`、跑 unittest，
+   commit（只改這個常數與 fixture）。發布準備只能做這件事，其他修改回 develop。
+3. 合進 master（git flow，一律 `--no-ff` 留下 merge commit）：`git switch master`、`git pull`、
+   `git merge --no-ff release/v<N> -m "Release v<N>"`、在這個 merge commit 上 `git tag -a v<N> -m "<摘要>"`、`git push origin master v<N>`。
+   資料庫已經是 develop 的 schema，和正式版相同，不需要遷移。
+4. 合回 develop：release 分支上有第 2 步的 commit 時，`git switch develop`、`git merge --no-ff release/v<N>`、`git push origin develop`；
+   沒有就不需要（那些 commit 本來就在 develop）。最後 `git branch -d release/v<N>`（release 分支不 push）。
+5. 工作目錄：develop 上沒有剩下未發布的 commit → 停在 master，之後在 master 練習（穩定模式）。
    第 1 步有沒發布的 commit（練習後才加、會影響練習）→ 切回 develop，仍是開發模式，下一輪在 develop 練習驗證它們；這次的下輪驗證寫它們要確認的行為。
 
 **防止無限迴圈**：同一個高或中風險問題已經針對它修正過 2 次，之後的練習又出現（也就是第 3 次觀察到），就不再加規則修補。「同一個」依產生問題的機制判斷，不依現象的描述文字。
@@ -92,7 +95,7 @@ export 檔路徑：`$ARGUMENTS`
 6. **備題**：測試通過後，照 `rules/quiz-protocol.md`「回合結構」的備題與
    `rules/subagent-policy.md`「呼叫規範」把未作答題補到一輪，讓下次練習一開始就能直接出題。generator／reviewer 在背景跑，和第 7 步沒有先後關係。
    和練習 session 的差別只有：匯入後不 `round start`、不做 checkpoint；原本要寫進 checkpoint 的（reviewer 的規則建議、剔除題要練的點）列在給使用者的最終報告。
-7. commit 後合併回 `develop` 並 push `develop`；分支本身不 push，**工作目錄停在 develop**，下一輪在 develop 練習（`docs/development.md`「分支與模式」）。
+7. commit 後用 `git merge --no-ff <分支名>` 合併回 `develop` 並 push `develop`；分支本身不 push，**工作目錄停在 develop**，下一輪在 develop 練習（`docs/development.md`「分支與模式」）。
    改了 `SCHEMA_VERSION` 時，真實資料庫由下一次練習的 session 自己 `migrate`，這裡不遷移。commit 訊息的本文最後附上：
    ```
    下輪驗證：

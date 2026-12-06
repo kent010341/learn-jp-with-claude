@@ -7,9 +7,9 @@
 - **穩定模式**：工作目錄在 `master`，平常在 master 練習。review 沒有高、中風險就一直留在這裡。
 - **開發模式**：review 出現高、中風險，使用者要修低風險問題，或要開發新功能（例如規劃某個 issue）時進入。
   - 從最新的 `develop` 切出新分支：`git switch develop`、`git pull`、`git switch -c <分支名>`。修改都 commit 在這個分支上；分支本身不 push。
-  - 完成後合併回 `develop` 並 push：`git switch develop`、`git merge <分支名>`、`git push origin develop`。**工作目錄停在 develop**，下一輪在 develop 練習。
-  - 修正迴圈一直在 develop 進行，直到達到 review-export 的終止條件，才發布：develop fast-forward 到 master、打 tag、切回 master（細節見 `.claude/skills/review-export/SKILL.md`「終止條件與模式切換」）。
-- master 不直接 commit，只從 develop fast-forward。
+  - 完成後合併回 `develop` 並 push：`git switch develop`、`git merge --no-ff <分支名>`、`git push origin develop`。**工作目錄停在 develop**，下一輪在 develop 練習。
+  - 修正迴圈一直在 develop 進行，直到達到 review-export 的終止條件，才發布：從練習過的 commit 切 `release/vN`，`--no-ff` 合進 master、在 merge commit 上打 tag、切回 master（細節見 `.claude/skills/review-export/SKILL.md`「終止條件與模式切換」）。
+- 合併一律用 `--no-ff`（git flow 慣例），讓歷史看得出每個分支的切出與合回。master 不直接 commit，只接受 `release/*` 的合併。
 
 ## 資料庫遷移
 真實資料庫只有一份（`data/` 不受版控），兩種模式共用。遷移分兩層：

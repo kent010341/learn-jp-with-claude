@@ -1,6 +1,7 @@
 # tools/ — `jl.py` 用法
 
 所有進度讀寫都透過 `python tools/jl.py <指令>`（純標準庫，Python 3）。資料庫不存在時自動建立並匯入 `curriculum/seed/*.json`。
+資料庫的 schema 版本和程式不同時**不會自動遷移**：其他指令都只印 `MIGRATION_NEEDED`（資料較舊，跑 `migrate`）或 `DB_NEWER`（資料較新，停下告訴使用者）並結束，見 `../CLAUDE.md`。
 Windows 上若輸出亂碼，加 `-X utf8`：`python -X utf8 tools/jl.py ...`。
 
 ## 作答流程
@@ -27,6 +28,7 @@ Windows 上若輸出亂碼，加 `-X utf8`：`python -X utf8 tools/jl.py ...`。
 ## 維護
 | 指令 | 用途 |
 |---|---|
+| `migrate` | 資料庫比程式舊時遷移：先備份成 `data/learning.v<舊版>.bak.db`，以新 schema 重建並搬資料、重算排程，印 `MIGRATION_OK`。從正式版（`RELEASED_SCHEMA`）遷移時做無損檢查，沒過就印 `MIGRATION_FAILED` 且原資料庫不變。版本相同時不動 |
 | `checkpoint --summary ".." --next ".."` / `checkpoint --auto` | 手動 checkpoint＝結束一輪（關閉本輪）；`--auto` 由資料庫產生摘要、不關閉本輪（PreCompact hook 使用，無新作答則不寫入） |
 | `import <round.json>` | 匯入題目（以 key 去重；需先經 reviewer 通過；未知題型、重複使用的 `round_id`、超過 5 個 answers 的產出題會被拒絕）。匯入後 `resume` 會提醒新題已備好 |
 | `task add <name> --skill comprehend\|produce --grading auto\|auto_then_judge\|judge --desc ".."` / `task list` | 新增／列出題型 |

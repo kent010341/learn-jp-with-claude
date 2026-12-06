@@ -629,10 +629,194 @@ class TestMigrationV7(Base):
         seq = int(out.split("added seq ")[1].split()[0])
         old_jl("record", stdin=json.dumps([{"seq": seq, "answer": "おきい", "outcome": "incorrect"}]))
         old_jl("checkpoint", "--summary", "s")
-        r = self.jl("round", "start", "--new-round", now="2026-01-02T10:00")
-        self.assertIn("v7 -> v8", r.stderr)
+        r = self.jl("round", "start", "--new-round", now="2026-01-02T10:00", ok=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("MIGRATION_NEEDED", r.stdout)       # 不自動遷移
+        self.assertIn("v7 -> v8", self.jl("migrate").stdout)
         self.assertTrue((self.db.parent / "learning.v7.bak.db").exists())
+        r = self.jl("round", "start", "--new-round", now="2026-01-02T10:00")
         self.assertIn("e_long", r.stdout)  # 舊的錯題仍會再出現
+
+
+FIXTURE = ROOT / "tests" / "fixtures" / "release_schema.sql"
+
+
+class TestVersionGateAndReleaseMigration(Base):
+    """正式版 → 開發版必須無損；版本不符時只能用顯式的 migrate（見 docs/development.md「資料庫遷移」）。"""
+
+    def set_version(self, v, path=None):
+        con = sqlite3.connect(path or self.db)
+        con.execute("UPDATE meta SET value=? WHERE key='schema_version'", (str(v),))
+        con.commit()
+        con.close()
+
+    def load_fixture(self):
+        self.db.unlink()
+        con = sqlite3.connect(self.db)
+        con.executescript(FIXTURE.read_text(encoding="utf-8"))
+        con.commit()
+        con.close()
+        return int(self.sql("SELECT value FROM meta WHERE key='schema_version'")[0][0])
+
+    def released(self, v):
+        os.environ["JL_RELEASED_SCHEMA"] = str(v)
+        self.addCleanup(os.environ.pop, "JL_RELEASED_SCHEMA", None)
+
+    def snapshot(self):
+        con = sqlite3.connect(self.db)
+        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                                            "AND name NOT LIKE 'sqlite_%' AND name NOT IN ('unit_state','unit_stats')")]
+        snap = {t: sorted(map(repr, con.execute(f"SELECT * FROM {t}" + (
+            " WHERE key NOT IN ('schema_version','round_closed')" if t == "meta" else "")))) for t in tables}
+        con.close()
+        return snap
+
+    def test_older_db_blocks_commands_until_migrate(self):
+        self.set_version(jl.SCHEMA_VERSION - 1)
+        for args in (("stats",), ("round", "start", "--new-round"), ("sql", "SELECT 1"), ("checkpoint", "--summary", "s")):
+            r = self.jl(*args, ok=False)
+            self.assertEqual(r.returncode, 2, args)
+            self.assertIn("MIGRATION_NEEDED", r.stdout)
+        # hook 用的指令只印訊息、exit 0，不讓 hook 報錯
+        for args in (("resume", "--hook"), ("checkpoint", "--auto")):
+            r = self.jl(*args, stdin="{}")
+            self.assertIn("MIGRATION_NEEDED", r.stdout)
+        self.assertEqual(self.sql("SELECT value FROM meta WHERE key='schema_version'")[0][0],
+                         str(jl.SCHEMA_VERSION - 1))   # 被擋下的指令沒有動到資料庫
+
+    def test_newer_db_refused_everywhere(self):
+        self.set_version(jl.SCHEMA_VERSION + 1)
+        r = self.jl("stats", ok=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("DB_NEWER", r.stdout)
+        self.assertIn("DB_NEWER", self.jl("resume", "--hook", stdin="{}").stdout)
+        r = self.jl("migrate", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("DB_NEWER", r.stdout + r.stderr)
+
+    def test_migrate_noop_when_current(self):
+        self.assertIn("不需要遷移", self.jl("migrate").stdout)
+        self.assertFalse(list(self.db.parent.glob("*.bak.db")))
+
+    def test_release_fixture_migrates_losslessly(self):
+        v = self.load_fixture()
+        self.assertLessEqual(v, jl.SCHEMA_VERSION)
+        self.assertEqual(v, jl.RELEASED_SCHEMA, "發布時要更新 RELEASED_SCHEMA 並重產 fixture")
+        if v == jl.SCHEMA_VERSION:   # schema 還沒變：把 fixture 標成前一版，走一次完整的遷移與無損檢查
+            v -= 1
+            self.set_version(v)
+            self.released(v)
+        before = self.snapshot()
+        out = self.jl("migrate").stdout
+        self.assertIn("無損檢查通過", out)
+        self.assertTrue((self.db.parent / f"learning.v{v}.bak.db").exists())
+        after = self.snapshot()
+        for t, rows in before.items():
+            if t in after and rows and len(rows[0]) == len(after[t][0] if after[t] else rows[0]):
+                self.assertEqual(rows, after[t], t)
+        self.jl("round", "start", "--new-round", now="2026-01-05T10:00")
+
+    def _old_release_db(self, mutate):
+        v = self.load_fixture() - 1 if jl.SCHEMA_VERSION == jl.RELEASED_SCHEMA else jl.RELEASED_SCHEMA
+        self.set_version(v)
+        self.released(v)
+        con = sqlite3.connect(self.db)
+        mutate(con)
+        con.commit()
+        con.close()
+        return self.db.read_bytes()
+
+    def test_lossless_fails_on_dropped_column_and_keeps_db(self):
+        raw = self._old_release_db(lambda c: (c.execute("ALTER TABLE attempts ADD COLUMN legacy TEXT"),
+                                              c.execute("UPDATE attempts SET legacy='舊值' WHERE id=1")))
+        r = self.jl("migrate", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("attempts.legacy", r.stdout + r.stderr)
+        self.assertEqual(self.db.read_bytes(), raw)
+        self.assertFalse(list(self.db.parent.glob("*.migrating")))
+
+    def test_lossless_fails_on_dropped_table(self):
+        self._old_release_db(lambda c: (c.execute("CREATE TABLE old_notes(id INTEGER PRIMARY KEY, body TEXT)"),
+                                        c.execute("INSERT INTO old_notes(body) VALUES('メモ')")))
+        r = self.jl("migrate", ok=False)
+        self.assertIn("old_notes", r.stdout + r.stderr)
+
+    def test_constraint_error_fails_cleanly(self):
+        """舊值不符合新 schema 的約束時：MIGRATION_FAILED、原檔不變、不留暫存檔。"""
+        def loosen(c):   # 舊庫的 task_types 沒有 CHECK，存了新 schema 不接受的 skill
+            c.execute("PRAGMA legacy_alter_table=ON")
+            c.execute("ALTER TABLE task_types RENAME TO tt_old")
+            c.execute("CREATE TABLE task_types AS SELECT * FROM tt_old")
+            c.execute("DROP TABLE tt_old")
+            c.execute("INSERT INTO task_types(task, skill, grading, description) VALUES('bogus','nonskill','judge','x')")
+        raw = self._old_release_db(loosen)
+        r = self.jl("migrate", ok=False)
+        self.assertIn("MIGRATION_FAILED", r.stdout + r.stderr)
+        self.assertEqual(self.db.read_bytes(), raw)
+        self.assertFalse(list(self.db.parent.glob("*.migrating")))
+
+    def test_unparsable_version_is_reported_not_crashed(self):
+        self.sql("UPDATE meta SET value='abc' WHERE key='schema_version'")
+        r = self.jl("resume", "--hook", stdin="{}")
+        self.assertIn("MIGRATION_NEEDED", r.stdout)
+        r = self.jl("migrate", ok=False)
+        self.assertIn("MIGRATION_FAILED", r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_unreadable_db_reported_not_crashed(self):
+        self.db.write_bytes(b"not a sqlite file" * 100)
+        r = self.jl("resume", "--hook", stdin="{}")
+        self.assertIn("DB_ERROR", r.stdout)
+        r = self.jl("migrate", ok=False)
+        self.assertIn("DB_ERROR", r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+    def test_migrated_file_carries_version_before_swap(self):
+        """換檔前就寫好版本號（換檔後中斷也不會變成沒有標記的資料庫）。"""
+        self._old_release_db(lambda c: None)
+        orig = jl.os.replace
+        seen = {}
+
+        def spy(src, dst):
+            con = sqlite3.connect(src)
+            seen["v"] = con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
+            con.close()
+            orig(src, dst)
+        jl.os.replace = spy
+        old_db = jl.DB_PATH
+        try:
+            jl.DB_PATH = self.db
+            jl.migrate_copy(self.db, jl.SCHEMA_VERSION - 1)
+        finally:
+            jl.os.replace = orig
+            jl.DB_PATH = old_db
+        self.assertEqual(seen["v"], str(jl.SCHEMA_VERSION))
+
+    def test_existing_backup_is_kept_and_refreshed(self):
+        self._old_release_db(lambda c: None)
+        v = int(self.sql("SELECT value FROM meta WHERE key='schema_version'")[0][0])
+        bak = self.db.parent / f"learning.v{v}.bak.db"
+        bak.write_bytes(b"stale")
+        self.jl("migrate")
+        self.assertNotEqual(bak.read_bytes(), b"stale")
+        self.assertEqual(len(list(self.db.parent.glob(f"learning.v{v}.bak.*.db"))), 1)
+
+    def test_empty_dropped_column_is_fine(self):
+        self._old_release_db(lambda c: c.execute("ALTER TABLE attempts ADD COLUMN legacy TEXT"))
+        self.assertIn("無損檢查通過", self.jl("migrate").stdout)
+
+    def test_dev_to_dev_migration_skips_lossless_check(self):
+        """開發版之間允許破壞性遷移：舊版不是正式版時，多出來的欄位直接丟掉。"""
+        v = jl.SCHEMA_VERSION - 1
+        self.set_version(v)
+        self.released(v - 1)
+        con = sqlite3.connect(self.db)
+        con.execute("ALTER TABLE attempts ADD COLUMN legacy TEXT")
+        con.commit()
+        con.close()
+        self.answer_raw = None
+        out = self.jl("migrate").stdout
+        self.assertIn("開發版之間", out)
 
 
 class TestEncountersAndPark(Base):

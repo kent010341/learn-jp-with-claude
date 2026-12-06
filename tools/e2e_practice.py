@@ -38,6 +38,11 @@ def db(path):
 def prepare(work, n):
     copy = work / "learning.db"
     shutil.copy2(REAL_DB, copy)
+    # 真實資料庫可能還是正式版的 schema：副本先遷移到目前程式的版本（版本相同時不動）
+    r = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "tools" / "jl.py"), "migrate"], capture_output=True,
+                       text=True, encoding="utf-8", env=dict(os.environ, JL_DB=str(copy), PYTHONIOENCODING="utf-8"))
+    if r.returncode:
+        raise SystemExit(f"副本遷移失敗：\n{r.stdout}{r.stderr}")
     con = db(copy)
     con.execute("UPDATE rounds SET closed_ts=? WHERE closed_ts IS NULL", (time.time(),))
     con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('round_max',?)", (str(n),))
